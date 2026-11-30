@@ -76,6 +76,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::studio_prepare,
             commands::studio_mix,
             commands::studio_export_stems,
+            commands::studio_stem_activity,
         ])
         .build()
 }

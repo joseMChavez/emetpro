@@ -296,6 +296,8 @@ export type StemPart = "vocals" | "drums" | "bass" | "other";
 /** Normal, bajo (−9 dB) o quitado. */
 export type Level = "normal" | "low" | "off";
 export type Mix = Partial<Record<StemPart, Level>>;
+/** Cuándo suena cada parte: tramos [inicio, fin) en ms (para avisar al músico cuándo entra). */
+export type StemActivity = Record<StemPart, [number, number][]>;
 
 /** Tónica en semitonos desde Do (0 = Do, 7 = Sol) y si es menor. */
 export interface MusicalKey {
@@ -680,6 +682,8 @@ export interface Platform {
   studioMix(stems: Stems, mix: Mix): Promise<string>;
   /** Copia las partes a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
   studioExportStems(stems: Stems, title: string, pickerTitle: string): Promise<number | null>;
+  /** Cuándo suena cada parte (se calcula leyendo las partes, un segundo, y se recuerda). */
+  studioStemActivity(stems: Stems): Promise<StemActivity>;
   onPrepareProgress(handler: (progress: PrepareProgress) => void): Promise<() => void>;
 
   // Planes del culto (features/plans)

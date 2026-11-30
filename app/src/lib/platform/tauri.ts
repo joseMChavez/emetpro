@@ -79,6 +79,7 @@ export const tauriPlatform: Platform = {
     invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),
   studioMix: (stems, mix) => invoke("plugin:studio|studio_mix", { stems, mix }),
   studioExportStems: (stems, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { stems, title, pickerTitle }),
+  studioStemActivity: (stems) => invoke("plugin:studio|studio_stem_activity", { stems }),
   onPrepareProgress: (handler) => listen<PrepareProgress>("prepare-progress", (event) => handler(event.payload)),
   studioExport: (title, filterName, fileName, songIds) =>
     invoke("plugin:transfer|studio_export", { title, filterName, fileName, songIds }),

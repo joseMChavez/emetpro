@@ -71,6 +71,11 @@ class Player {
   /** Terminando con el fundido largo. */
   finishing = $state(false);
   /**
+   * Cambia al reproducir, pausar o saltar: quien sigue la pista de lejos (el teléfono del músico) se resincroniza
+   * entonces con `now()` y cuenta el resto con su reloj, sin un aviso por cuadro.
+   */
+  epoch = $state(0);
+  /**
    * Velocidad (1 = la real). Solo para sincronizar con calma: el editor la baja y la vuelve a 1 al cerrarse, y la
    * canción en pantalla siempre suena a 1. Los tiempos siguen siendo los de la pista.
    */
@@ -250,6 +255,7 @@ class Player {
 
   pause() {
     if (!this.playing) return;
+    this.epoch++;
     this.offset = this.now() / 1000;
     this.finishing = false;
     // Baja en un cuarto de segundo y para: el trozo se detiene cuando ya no se oye.
@@ -451,6 +457,7 @@ class Player {
    */
   seek(ms: number, kind: SeekKind = "jump") {
     if (!this.buffer) return;
+    this.epoch++;
     this.offset = Math.max(0, Math.min(ms, this.durationMs)) / 1000;
     this.positionMs = this.offset * 1000;
     // Que el operador salte durante el fundido final es seguir cantando: vuelve el volumen.
@@ -511,6 +518,7 @@ class Player {
    */
   private startSource(offset: number, fade = FADE) {
     const ctx = this.ctx!;
+    this.epoch++;
     this.stopSource(fade);
     const gain = ctx.createGain();
     gain.gain.value = 0;

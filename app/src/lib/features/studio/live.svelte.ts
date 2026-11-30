@@ -2,7 +2,7 @@
 // Modo híbrido: mientras suena, la diapositiva sale del tiempo de la pista. Si el operador elige otra, la pista salta
 // a su comienzo y sigue sonando o en pausa como estaba (seek-preserve), y el avance automático sigue desde ahí.
 // En directo no hay pista: la consola avanza como con cualquier letra.
-import { platform, type Level, type MediaSong, type Mix, type OutputContent, type SongSection, type StemPart } from "$lib/platform";
+import { platform, type Level, type MediaSong, type Mix, type OutputContent, type SongSection, type StemActivity, type StemPart } from "$lib/platform";
 import { player } from "./player.svelte";
 import { isSilent, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
 import { mixPath } from "./mixer";
@@ -30,6 +30,8 @@ export const onScreen = $state({
   mixMissing: false,
   /** El archivo que tiene que sonar ahora (la original, la sin voz o la mezcla); null mientras se prepara. */
   path: null as string | null,
+  /** Cuándo suena cada parte (si la canción tiene partes): para avisar al músico cuándo entra (D-032). */
+  activity: null as StemActivity | null,
 });
 
 /**
@@ -274,6 +276,16 @@ export function follow(content: OutputContent) {
   onScreen.mixing = false;
   mixTurn++;
   onScreen.path = null;
+  onScreen.activity = null;
+  if (song.stems) {
+    const id = song.id;
+    platform
+      .studioStemActivity($state.snapshot(song.stems))
+      .then((activity) => {
+        if (onScreen.song?.id === id) onScreen.activity = activity;
+      })
+      .catch(() => {});
+  }
   cursor = content.index;
   // El tono guardado de la canción (lo que se cambie en vivo dura hasta otra canción).
   player.setTranspose(song.transpose ?? 0);

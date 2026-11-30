@@ -5,6 +5,8 @@
   import { t } from "$lib/i18n/index.svelte";
   import { INSTRUMENTS, UNIQUE_INSTRUMENTS, type Instrument, type PhoneChat, type PhoneMessage, type RemoteCommand, type RemoteStatus } from "./protocol";
   import PhoneMixer from "./PhoneMixer.svelte";
+  import { onMount } from "svelte";
+  import { clock, cueAt, partOf } from "$lib/features/studio/cues";
 
   let {
     status,
@@ -112,6 +114,27 @@
     return t("musician.softened");
   }
 
+  // Por dónde va la pista: lo último que publicó la consola, más lo que pasó desde entonces si suena.
+  let anchor = $state({ ms: 0, at: 0, playing: false });
+  let now = $state(performance.now());
+  $effect(() => {
+    const st = status?.studio;
+    anchor = { ms: st?.ms ?? 0, at: performance.now(), playing: st?.playing === true };
+  });
+  onMount(() => {
+    const timer = setInterval(() => (now = performance.now()), 200);
+    return () => clearInterval(timer);
+  });
+  let position = $derived(anchor.ms + (anchor.playing ? now - anchor.at : 0));
+  let part = $derived(partOf(chat?.instrument));
+  let runs = $derived(part && status?.studio?.activity ? status.studio.activity[part] : null);
+  let cue = $derived(runs ? cueAt(runs, position) : null);
+  /** Lo que dura la canción, aproximado por lo último que suena (para la barra). */
+  let length = $derived.by(() => {
+    const all = Object.values(status?.studio?.activity ?? {}).flat();
+    return Math.max(1, ...all.map((r) => r[1]), position);
+  });
+
   let studio = $derived(status?.studio ?? null);
   let current = $derived(studio?.sections.find((s) => s.current)?.name ?? null);
   let lyric = $derived(status?.live.kind === "text" ? status.live.text : null);
@@ -136,6 +159,31 @@
     </p>
   {/if}
   {#if instrument}<p class="muted small">{partNote(instrument)}</p>{/if}
+
+  {#if cue && runs}
+    <!-- Cuándo le toca: con su parte quitada de la pista, el músico no la oye; se lo dice la pantalla. -->
+    <div class="cue {cue.kind}" role="status" aria-live="polite">
+      {#if cue.kind === "playing"}
+        <strong>{cue.endsIn !== null ? t("cue.ending", { s: Math.ceil(cue.endsIn / 1000) }) : t("cue.playing")}</strong>
+      {:else if cue.kind === "soon"}
+        <strong>{t("cue.soon", { s: Math.ceil(cue.in / 1000) })}</strong>
+      {:else if cue.kind === "rest"}
+        <strong>{t("cue.rest", { time: clock(cue.at) })}</strong>
+      {:else}
+        <strong>{t("cue.done")}</strong>
+      {/if}
+      {#if !anchor.playing}<span class="small">{t("cue.paused")}</span>{/if}
+    </div>
+    <div class="track" aria-hidden="true">
+      {#each runs as run, i (i)}
+        <span class="run" style:left="{(run[0] / length) * 100}%" style:width="{((run[1] - run[0]) / length) * 100}%"></span>
+      {/each}
+      <span class="head" style:left="{Math.min(100, (position / length) * 100)}%"></span>
+    </div>
+    {#if part === "other"}<p class="muted small">{t("cue.approx")}</p>{/if}
+  {:else if instrument && studio?.mix && !part}
+    <p class="muted small">{t("cue.none")}</p>
+  {/if}
 
   {#if studio && studio.sections.length > 0}
     <div class="sections">
@@ -192,6 +240,14 @@
   .sections > div { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); }
   .now { border-color: var(--live) !important; background: var(--live-soft); }
   .sections strong { font-size: 22px; line-height: 1.2; }
+  .cue { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px; border-radius: 14px; text-align: center; border: 2px solid var(--border); }
+  .cue strong { font-size: 26px; line-height: 1.2; }
+  .cue.playing { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+  .cue.soon { border-color: var(--live); background: var(--live-soft); }
+  .cue.soon strong { font-size: 34px; }
+  .track { position: relative; height: 14px; border-radius: 7px; background: var(--surface-2, var(--border)); overflow: hidden; }
+  .run { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: 0.75; }
+  .head { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: var(--text); }
   .lyric { font-size: 20px; font-weight: 600; line-height: 1.35; white-space: pre-line; }
   .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }

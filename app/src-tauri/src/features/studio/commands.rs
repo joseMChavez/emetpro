@@ -518,6 +518,47 @@ pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix) -> Result<String
     Ok(target.to_string_lossy().into_owned())
 }
 
+/// Cuándo suena cada parte (voz, batería, bajo y resto), en tramos [inicio, fin) en ms: para avisar al músico
+/// cuándo entra su parte (D-032). Se calcula leyendo las partes (un segundo) y se recuerda mientras la app sigue
+/// abierta.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StemActivity {
+    vocals: Vec<[u32; 2]>,
+    drums: Vec<[u32; 2]>,
+    bass: Vec<[u32; 2]>,
+    other: Vec<[u32; 2]>,
+}
+
+static ACTIVITY: std::sync::Mutex<Vec<(String, StemActivity)>> = std::sync::Mutex::new(Vec::new());
+/// Las de las canciones de un culto.
+const ACTIVITY_KEEP: usize = 16;
+
+#[tauri::command]
+pub async fn studio_stem_activity(app: AppHandle, stems: Stems) -> Result<StemActivity, CommandError> {
+    let parts: Vec<PathBuf> = stems.tracks().iter().map(|t| app_track(&app, &t.path)).collect::<Result<_, _>>()?;
+    let key = parts.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+    if let Some((_, found)) = ACTIVITY.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        return Ok(found.clone());
+    }
+    let activity = tauri::async_runtime::spawn_blocking(move || -> Result<StemActivity, CommandError> {
+        let read = |p: &PathBuf| -> Result<Vec<[u32; 2]>, CommandError> {
+            let part = super::separate::audio::decode(p).map_err(internal)?;
+            Ok(mixdown::activity(&part))
+        };
+        Ok(StemActivity { vocals: read(&parts[0])?, drums: read(&parts[1])?, bass: read(&parts[2])?, other: read(&parts[3])? })
+    })
+    .await
+    .map_err(internal)??;
+    let mut cache = ACTIVITY.lock().unwrap();
+    cache.retain(|(k, _)| *k != key);
+    cache.push((key, activity.clone()));
+    if cache.len() > ACTIVITY_KEEP {
+        cache.remove(0);
+    }
+    Ok(activity)
+}
+
 /// Deja solo las `keep` mezclas usadas más recientemente.
 fn prune_mixes(dir: &Path, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };

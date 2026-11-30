@@ -1,5 +1,6 @@
 // El control remoto visto desde la consola: encender y apagar el servidor, y contarle a los teléfonos
 // lo que hay en pantalla. Las órdenes del teléfono las aplica Console.svelte, igual que sus botones.
+import { untrack } from "svelte";
 import { bookLanguage } from "$lib/features/bible/scripture";
 import { bibleByAbbreviation, currentBibles, visibleBibles } from "$lib/features/bible/bibles.svelte";
 import { parseQuery } from "$lib/features/bible/reference";
@@ -253,6 +254,10 @@ function studioOf(): RemoteStudio | null {
   }
   void studioOnScreen.index;
   const next = nextSection();
+  // Por dónde va la pista: se publica al reproducir, pausar o saltar (`epoch`), no en cada cuadro; el teléfono
+  // cuenta el resto con su reloj.
+  void studioPlayer.epoch;
+  const ms = untrack(() => Math.round(studioPlayer.now()));
   return {
     playing: song.mode === "track" && studioTrackReady() ? studioPlayer.playing : null,
     finishing: studioPlayer.finishing,
@@ -263,6 +268,8 @@ function studioOf(): RemoteStudio | null {
     mix: studioCanMix() ? studioOnScreen.mix : null,
     mixing: studioOnScreen.mixing,
     next: next ? sectionName(song, next) : null,
+    ms,
+    activity: studioCanMix() ? studioOnScreen.activity : null,
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];

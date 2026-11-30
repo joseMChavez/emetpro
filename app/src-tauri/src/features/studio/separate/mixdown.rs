@@ -141,6 +141,64 @@ fn add(out: &mut Stereo, part: &Stereo, gain: f32) {
     }
 }
 
+/// Tramos de cada 100 ms para saber cuándo suena una parte.
+const FRAME_MS: usize = 100;
+/// Suena si pasa de esto por debajo de su propio volumen fuerte (el percentil 95): lo que el separador deja colarse
+/// de otras partes queda mucho más bajo.
+const ACTIVE_BELOW_LOUD_DB: f64 = 24.0;
+/// Y nunca si es casi silencio.
+const ACTIVE_FLOOR_DB: f64 = -50.0;
+/// Silencios más cortos que esto no cuentan (una respiración, un compás de pausa).
+const MIN_GAP_MS: u32 = 1500;
+/// Ni tramos más cortos que esto (un golpe suelto).
+const MIN_RUN_MS: u32 = 1000;
+
+/// Cuándo suena una parte, en tramos [inicio, fin) en ms: para avisar al músico cuándo entra (D-032).
+pub fn activity(part: &Stereo) -> Vec<[u32; 2]> {
+    let hop = audio::RATE as usize * FRAME_MS / 1000;
+    let frames = part[0].len().min(part[1].len()) / hop;
+    if frames == 0 {
+        return Vec::new();
+    }
+    let levels: Vec<f64> = (0..frames)
+        .map(|i| {
+            let range = i * hop..(i + 1) * hop;
+            let power = part.iter().flat_map(|c| &c[range.clone()]).map(|v| (*v as f64).powi(2)).sum::<f64>() / (2 * hop) as f64;
+            10.0 * power.max(1e-12).log10()
+        })
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(f64::total_cmp);
+    let loud = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+    let threshold = (loud - ACTIVE_BELOW_LOUD_DB).max(ACTIVE_FLOOR_DB);
+    let mut runs: Vec<[u32; 2]> = Vec::new();
+    let mut start = None;
+    for (i, level) in levels.iter().enumerate() {
+        let on = *level > threshold;
+        match (on, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                runs.push([(s * FRAME_MS) as u32, (i * FRAME_MS) as u32]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        runs.push([(s * FRAME_MS) as u32, (frames * FRAME_MS) as u32]);
+    }
+    // Se juntan los tramos separados por silencios cortos, y se quitan los golpes sueltos.
+    let mut merged: Vec<[u32; 2]> = Vec::new();
+    for run in runs {
+        match merged.last_mut() {
+            Some(last) if run[0] - last[1] < MIN_GAP_MS => last[1] = run[1],
+            _ => merged.push(run),
+        }
+    }
+    merged.retain(|r| r[1] - r[0] >= MIN_RUN_MS);
+    merged
+}
+
 /// WAV estéreo de 16 bits a 44,1 kHz: se escribe enseguida (el FLAC tarda segundos) y la mezcla es desechable.
 pub fn write_wav(path: &Path, audio: &Stereo) -> Result<(), String> {
     use std::io::Write;
@@ -270,6 +328,12 @@ mod tests {
             compensation
         };
         println!("compensación {compensation:?}");
+        for (name, path) in ["voz", "bateria", "bajo", "resto"].iter().zip(&names) {
+            let t = std::time::Instant::now();
+            let runs = activity(&audio::decode(path).unwrap());
+            let text: Vec<String> = runs.iter().map(|r| format!("{:.1}–{:.1}", r[0] as f32 / 1000.0, r[1] as f32 / 1000.0)).collect();
+            println!("{name} suena ({:?}): {}", t.elapsed(), text.join(", "));
+        }
         let mixes = [
             ("sin-voz", Mix { vocals: Level::Off, ..Mix::default() }),
             ("voz-suave", Mix { vocals: Level::Low, ..Mix::default() }),
@@ -312,6 +376,30 @@ mod tests {
         // Lejos del golpe, intacto; en total casi el mismo volumen.
         assert!((audio[0][1000] - tone(440.0, 0.4, 2.0)[0][1000]).abs() < 1e-6);
         assert!(rms(&audio) > before * 0.9, "{} frente a {before}", rms(&audio));
+    }
+
+    #[test]
+    fn cuando_suena_cada_parte() {
+        // 2 s de tono, 3 s casi en silencio (lo que se cuela de otra parte), 0,4 s de tono (un pausa corta), 0,8 s
+        // de silencio y 2 s de tono; al final un golpe suelto de 0,3 s.
+        let rate = audio::RATE as usize;
+        let mut wave = Vec::new();
+        let mut push = |seconds: f32, amp: f32| {
+            let n = (seconds * rate as f32) as usize;
+            wave.extend((0..n).map(|i| (2.0 * std::f32::consts::PI * 220.0 * i as f32 / rate as f32).sin() * amp));
+        };
+        push(2.0, 0.5);
+        push(3.0, 0.002);
+        push(0.4, 0.5);
+        push(0.8, 0.0);
+        push(2.0, 0.5);
+        push(3.0, 0.0);
+        push(0.3, 0.5);
+        push(1.0, 0.0);
+        let part = [wave.clone(), wave];
+        let runs = activity(&part);
+        assert_eq!(runs, vec![[0, 2000], [5000, 8200]], "{runs:?}");
+        assert!(activity(&[vec![0.0; 100], vec![0.0; 100]]).is_empty());
     }
 
     #[test]
