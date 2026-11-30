@@ -5,7 +5,8 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::domain::{is_web_link, Issue, MediaSong};
+use super::domain::{is_web_link, AudioTrack, Issue, MediaSong, Mix, Stems};
+use super::separate::mixdown::{self, VoiceCompensation};
 use super::separate::runtime as separator;
 use super::{prepare, whisper, AUDIO_DIR};
 use sha2::Digest;
@@ -328,14 +329,6 @@ pub enum SeparatorProgress {
     Download { done: u64, total: u64 },
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SeparatedTrack {
-    pub path: String,
-    pub name: String,
-    pub duration_ms: u32,
-}
-
 #[tauri::command]
 pub fn studio_separator_status(app: AppHandle) -> Result<SeparatorStatus, CommandError> {
     let data = app.path().app_data_dir().map_err(internal)?;
@@ -372,7 +365,7 @@ pub fn studio_separator_remove(app: AppHandle) -> Result<(), CommandError> {
     Ok(())
 }
 
-// ---- Preparar con la pista: letra, sincronización y sin voz de una vez (prepare.rs) ----
+// ---- Preparar con la pista: letra, sincronización y partes de una vez (prepare.rs) ----
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "phase")]
@@ -387,44 +380,52 @@ pub enum PrepareProgress {
 #[serde(rename_all = "camelCase")]
 pub struct PreparedTrack {
     pub segments: Vec<whisper::Segment>,
-    pub instrumental: Option<SeparatedTrack>,
+    /// Las partes guardadas (si se pidieron).
+    pub stems: Option<Stems>,
     /// Se oyó la voz separada (más fiable que la mezcla).
     pub clean_voice: bool,
     /// Dónde arranca a cantar la voz separada (ms), para ajustar las diapositivas; vacío sin separar.
     pub onsets: Vec<u32>,
 }
 
-/// `listen`: oír la letra (para sacarla o sincronizar). `voiceless`: guardar la versión sin voz con el nombre `name`.
-/// Avance: «prepare-progress».
+/// Sufijo de cada parte en el nombre del archivo, en el orden de `Stems::tracks`.
+const STEM_FILES: [&str; 4] = ["voz", "bateria", "bajo", "resto"];
+
+/// `listen`: oír la letra (para sacarla o sincronizar). `separate`: guardar las partes (voz, batería, bajo y
+/// resto), con los nombres para mostrar `names` en ese orden. Avance: «prepare-progress».
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn studio_prepare(
     app: AppHandle,
     path: String,
-    name: String,
+    names: Vec<String>,
     language: String,
     prompt: String,
     listen: bool,
-    voiceless: bool,
+    separate: bool,
 ) -> Result<PreparedTrack, CommandError> {
     let data = app.path().app_data_dir().map_err(internal)?;
     let source = app_track(&app, &path)?;
     let model = if listen { Some(whisper::model(&data).ok_or(CommandError::WhisperModelMissing)?) } else { None };
-    if voiceless && separator::installed(&data).is_none() {
+    if separate && separator::installed(&data).is_none() {
         return Err(if separator::available() { CommandError::SeparatorMissing } else { CommandError::SeparatorUnavailable });
     }
-    let target = voiceless.then(|| {
+    if separate && names.len() != STEM_FILES.len() {
+        return Err(CommandError::InvalidContent);
+    }
+    let targets: Option<[PathBuf; 4]> = separate.then(|| {
         let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "pista".into());
         let short = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-        source.with_file_name(format!("{stem}-sin-voz-{short}.flac"))
+        STEM_FILES.map(|part| source.with_file_name(format!("{stem}-{part}-{short}.flac")))
     });
     let language = whisper::language(&language);
     let prompt: String = prompt.chars().take(200).collect();
     let emitter = app.clone();
-    let out = target.clone();
+    let out = targets.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         let request = prepare::Request {
             track: &source,
-            instrumental: out.as_deref(),
+            stems: out.as_ref().map(|t| [t[0].as_path(), t[1].as_path(), t[2].as_path(), t[3].as_path()]),
             whisper_model: model.as_deref(),
             language,
             prompt: &prompt,
@@ -444,16 +445,119 @@ pub async fn studio_prepare(
     let prepared = match prepared {
         Ok(p) => p,
         Err(e) => {
-            if let Some(target) = &target {
+            for target in targets.iter().flatten() {
                 let _ = std::fs::remove_file(target);
             }
             return Err(e.into());
         }
     };
-    let instrumental = target.zip(prepared.instrumental_ms).map(|(path, duration_ms)| SeparatedTrack {
-        path: path.to_string_lossy().into_owned(),
-        name,
-        duration_ms,
+    let stems = targets.zip(prepared.stems).map(|(paths, (duration_ms, compensation))| {
+        let track = |i: usize| AudioTrack { path: paths[i].to_string_lossy().into_owned(), name: names[i].clone(), duration_ms };
+        Stems {
+            vocals: track(0),
+            drums: track(1),
+            bass: track(2),
+            other: track(3),
+            voice_off_db: compensation.off_db,
+            voice_low_db: compensation.low_db,
+        }
     });
-    Ok(PreparedTrack { segments: prepared.segments, instrumental, clean_voice: prepared.clean_voice, onsets: prepared.onsets })
+    Ok(PreparedTrack { segments: prepared.segments, stems, clean_voice: prepared.clean_voice, onsets: prepared.onsets })
+}
+
+// ---- La mezcla de las partes (separate/mixdown.rs, D-031) ----
+
+/// Las mezclas ya hechas, en la carpeta de pistas para que la consola las lea como cualquier pista.
+const MIX_DIR: &str = "mezclas";
+/// Las últimas mezclas que se guardan (unos 53 MB cada una por canción de 5 minutos): las de las canciones del
+/// domingo, para cambiar en el culto sin esperar.
+const MIX_KEEP: usize = 6;
+/// Cambia si cambia cómo se mezcla: las mezclas viejas no se vuelven a usar.
+const MIX_VERSION: &str = "1";
+
+/// La pista con la mezcla elegida (WAV en «pistas/mezclas»): se hace la primera vez y luego se reutiliza. Con todo
+/// normal no hace falta: suena la original.
+#[tauri::command]
+pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix) -> Result<String, CommandError> {
+    if mix.is_original() || mix.is_silent() {
+        return Err(CommandError::InvalidContent);
+    }
+    let parts: Vec<PathBuf> = stems.tracks().iter().map(|t| app_track(&app, &t.path)).collect::<Result<_, _>>()?;
+    let dir = audio_dir(&app)?.join(MIX_DIR);
+    let mut hash = sha2::Sha256::new();
+    hash.update(MIX_VERSION);
+    for (part, level) in parts.iter().zip(mix.levels()) {
+        hash.update(part.to_string_lossy().as_bytes());
+        hash.update([0, level as u8]);
+    }
+    hash.update(stems.voice_off_db.to_le_bytes());
+    hash.update(stems.voice_low_db.to_le_bytes());
+    let key = format!("{:x}", hash.finalize());
+    let target = dir.join(format!("{}.wav", &key[..24]));
+    let compensation = VoiceCompensation { off_db: stems.voice_off_db, low_db: stems.voice_low_db };
+    let out = target.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+        if out.is_file() {
+            // Recién usada: es de las que se quedan.
+            if let Ok(file) = std::fs::File::options().append(true).open(&out) {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).map_err(internal)?;
+        let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
+        let audio = mixdown::render(paths, mix.levels(), compensation).map_err(internal)?;
+        let part = dir.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
+        mixdown::write_wav(&part, &audio).map_err(internal)?;
+        std::fs::rename(&part, &out).map_err(internal)?;
+        prune_mixes(&dir, MIX_KEEP);
+        Ok(())
+    })
+    .await
+    .map_err(internal)??;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Deja solo las `keep` mezclas usadas más recientemente.
+fn prune_mixes(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut mixes: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "wav"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    mixes.sort_by_key(|m| std::cmp::Reverse(m.0));
+    for (_, path) in mixes.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Copia las partes a una carpeta que elige el usuario, como «Título - Voz.flac». Devuelve cuántas copió; None si
+/// se canceló.
+#[tauri::command]
+pub async fn studio_export_stems(app: AppHandle, stems: Stems, title: String, picker_title: String) -> Result<Option<usize>, CommandError> {
+    let parts: Vec<(PathBuf, String)> =
+        stems.tracks().iter().map(|t| Ok((app_track(&app, &t.path)?, t.name.clone()))).collect::<Result<_, CommandError>>()?;
+    let request = picker::Request { title: picker_title, filter: None, mode: picker::Mode::Folder };
+    let Some(folder) = picker::pick(&app, request).await.map_err(internal)?.and_then(|p| p.into_iter().next()) else {
+        return Ok(None);
+    };
+    let base = safe_file_name(&title);
+    tauri::async_runtime::spawn_blocking(move || -> Result<usize, CommandError> {
+        for (source, name) in &parts {
+            let target = folder.join(format!("{base} - {}.flac", safe_file_name(name)));
+            std::fs::copy(source, &target).map_err(|e| CommandError::CopyFailed { file: target.display().to_string(), reason: e.to_string() })?;
+        }
+        Ok(parts.len())
+    })
+    .await
+    .map_err(internal)?
+    .map(Some)
+}
+
+/// Un nombre de archivo que vale en los tres sistemas.
+fn safe_file_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let clean = clean.trim().trim_end_matches('.').to_string();
+    if clean.is_empty() { "cancion".into() } else { clean.chars().take(80).collect() }
 }

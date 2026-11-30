@@ -2,8 +2,10 @@
 // Modo híbrido: mientras suena, la diapositiva sale del tiempo de la pista. Si el operador elige otra, la pista salta
 // a su comienzo y sigue sonando o en pausa como estaba (seek-preserve), y el avance automático sigue desde ahí.
 // En directo no hay pista: la consola avanza como con cualquier letra.
-import { platform, type MediaSong, type OutputContent } from "$lib/platform";
+import { platform, type Level, type MediaSong, type Mix, type OutputContent, type StemPart } from "$lib/platform";
 import { player } from "./player.svelte";
+import { isSilent, sameMix, songMix, voiceToggled, withLevel } from "./mix";
+import { mixPath } from "./mixer";
 import { expand, trackPath, type Expanded } from "./song";
 import { activeWord, nextStart, slideRanges, slideStarts, step, type Range } from "./timeline";
 import { studio } from "./library.svelte";
@@ -20,6 +22,14 @@ export const onScreen = $state({
   voiceless: false,
   /** Se eligió sin voz pero su archivo no se pudo cargar (borrado, movido): suena la original y se avisa. */
   voicelessMissing: false,
+  /** Cómo suena cada parte, si la canción tiene partes (D-031); null si no. Dura hasta otra canción. */
+  mix: null as Mix | null,
+  /** Preparando la mezcla pedida (la primera vez tarda un momento). */
+  mixing: false,
+  /** Las partes no se pudieron leer (borradas, movidas): suena la original y se avisa. */
+  mixMissing: false,
+  /** El archivo que tiene que sonar ahora (la original, la sin voz o la mezcla); null mientras se prepara. */
+  path: null as string | null,
 });
 
 /**
@@ -89,30 +99,103 @@ function hasTrack(song: MediaSong | null): song is MediaSong & { audio: NonNulla
   return song?.mode === "track" && song.audio !== null;
 }
 
-/** La pista de la canción en pantalla (con o sin voz, según lo elegido). */
-function onScreenPath(song: MediaSong): string | null {
+/** La pista de la canción en pantalla según lo elegido: con partes, la de su mezcla; si no, con o sin voz. */
+async function wantedPath(song: MediaSong): Promise<string | null> {
+  if (song.stems && onScreen.mix && !onScreen.mixMissing) return mixPath(song, onScreen.mix);
   return trackPath(song, onScreen.voiceless);
+}
+
+/** Mientras se cambia de versión (voz o mezcla), la que sigue sonando también cuenta como lista: sin parpadeos. */
+const switching = $state({ from: null as string | null });
+
+/** Cambia a otra versión de la canción en pantalla en el mismo punto; si no se puede, sigue la que sonaba. */
+async function switchOnScreen(path: string): Promise<boolean> {
+  const previous = onScreen.path;
+  switching.from = previous;
+  onScreen.path = path;
+  try {
+    if (await player.switchTo(path)) return true;
+    onScreen.path = previous;
+    return false;
+  } finally {
+    switching.from = null;
+  }
 }
 
 /** La pista de la canción en pantalla está cargada y lista. */
 export function trackReady(): boolean {
   const song = onScreen.song;
-  return hasTrack(song) && player.path === onScreenPath(song) && player.status === "ready";
+  const current = player.path === onScreen.path || (switching.from !== null && player.path === switching.from);
+  return hasTrack(song) && onScreen.path !== null && current && player.status === "ready";
 }
 
-/** La canción en pantalla tiene pista sin voz: se puede elegir en el momento. */
+/** La canción en pantalla tiene partes: se puede cambiar la mezcla en el momento. */
+export function canMix(): boolean {
+  return hasTrack(onScreen.song) && !!onScreen.song.stems && onScreen.mix !== null && !onScreen.mixMissing;
+}
+
+/** La canción en pantalla tiene pista sin voz (o partes): se puede elegir con o sin voz en el momento. */
 export function canChooseVoice(): boolean {
-  return hasTrack(onScreen.song) && !!onScreen.song.instrumental && !onScreen.voicelessMissing;
+  return canMix() || (hasTrack(onScreen.song) && !!onScreen.song.instrumental && !onScreen.voicelessMissing);
 }
 
 /** Con voz o sin voz, en el momento: sigue en el mismo punto, sin silencio. Dura hasta otra canción. */
 export async function setVoiceless(voiceless: boolean) {
   const song = onScreen.song;
+  if (canMix()) return setLevel("vocals", voiceless ? "off" : "normal");
   if (!hasTrack(song) || !song.instrumental || voiceless === onScreen.voiceless) return;
   const before = onScreen.voiceless;
   onScreen.voiceless = voiceless;
-  const path = onScreenPath(song);
-  if (!path || !(await player.switchTo(path))) onScreen.voiceless = before;
+  const path = trackPath(song, voiceless);
+  if (!path || !(await switchOnScreen(path))) onScreen.voiceless = before;
+}
+
+/** Sin voz en lo que suena ahora (con partes: la voz quitada). */
+export function voicelessNow(): boolean {
+  return onScreen.mix ? onScreen.mix.vocals === "off" : onScreen.voiceless;
+}
+
+/** Cada cambio de mezcla pedido: si llega otro mientras se prepara, el anterior ya no se aplica. */
+let mixTurn = 0;
+
+/**
+ * Cambia cómo suena una parte, en el momento: la nueva mezcla sigue en el mismo punto con un fundido cruzado. La
+ * primera vez que se pide una combinación tarda un momento (se mezcla); después es al instante. Dura hasta otra
+ * canción. Devuelve false si no se pudo (sigue la que sonaba).
+ */
+export async function setLevel(part: StemPart, level: Level): Promise<boolean> {
+  const song = onScreen.song;
+  if (!hasTrack(song) || !canMix()) return false;
+  const next = withLevel(onScreen.mix, part, level);
+  if (sameMix(next, onScreen.mix) || isSilent(next)) return false;
+  const turn = ++mixTurn;
+  const before = onScreen.mix;
+  onScreen.mix = next;
+  onScreen.mixing = true;
+  try {
+    const path = await mixPath(song, next);
+    if (turn !== mixTurn || onScreen.song?.id !== song.id || !path) return false;
+    if (await switchOnScreen(path)) {
+      preloadVoiceToggle(song);
+      return true;
+    }
+  } catch (e) {
+    platform.logError(`media studio: mezcla: ${(e as { message?: string })?.message ?? JSON.stringify(e)}`).catch(() => {});
+  } finally {
+    if (turn === mixTurn) onScreen.mixing = false;
+  }
+  if (turn === mixTurn) onScreen.mix = before;
+  return false;
+}
+
+/** La misma mezcla con o sin voz, lista de antemano: el cambio más usado en el culto es al instante. */
+function preloadVoiceToggle(song: MediaSong) {
+  if (!onScreen.mix) return;
+  mixPath(song, voiceToggled(onScreen.mix))
+    .then((path) => {
+      if (path && onScreen.song?.id === song.id) player.preload(path);
+    })
+    .catch(() => {});
 }
 
 /** Sigue lo que está en pantalla. Al llegar una canción con pista, la carga en pausa en su diapositiva. */
@@ -162,31 +245,59 @@ export function follow(content: OutputContent) {
   hold = null;
   pending = false;
   onScreen.loop = false;
-  onScreen.voiceless = !!song.voiceless && !!song.instrumental;
+  // Con partes, la mezcla guardada; sin partes, con o sin voz como se guardó.
+  onScreen.mix = songMix(song);
+  onScreen.voiceless = !song.stems && !!song.voiceless && !!song.instrumental;
   onScreen.voicelessMissing = false;
+  onScreen.mixMissing = false;
+  onScreen.mixing = false;
+  mixTurn++;
+  onScreen.path = null;
   cursor = content.index;
   // El tono guardado de la canción (lo que se cambie en vivo dura hasta otra canción).
   player.setTranspose(song.transpose ?? 0);
+  loadOnScreen(song, content.index, play);
+}
+
+/** Carga la pista de la canción que llegó a pantalla, en pausa en su diapositiva (o sonando si se envió). */
+async function loadOnScreen(song: MediaSong & { audio: NonNullable<MediaSong["audio"]> }, index: number, play: boolean) {
+  let path: string | null = null;
+  try {
+    path = await wantedPath(song);
+  } catch (e) {
+    platform.logError(`media studio: mezcla: ${(e as { message?: string })?.message ?? JSON.stringify(e)}`).catch(() => {});
+  }
+  if (onScreen.song?.id !== song.id) return;
+  // Sin sus partes (borradas, movidas) la canción tiene que sonar igual: con la original, y se avisa.
+  if (path === null && onScreen.mix) {
+    onScreen.mixMissing = true;
+    path = song.audio.path;
+  }
+  if (path === null) return;
+  onScreen.path = path;
   // Si ya sonaba esta misma pista (se volvió a enviar), no se toca.
-  const path = onScreenPath(song)!;
   if (player.path === path && player.playing) return;
-  const index = content.index;
-  player.load(path).then(async (loaded) => {
-    let duration = loaded;
-    // Sin su versión sin voz la canción tiene que sonar igual: con la original, y se avisa.
-    if (duration === null && onScreen.voiceless && song.audio && onScreen.song?.id === song.id) {
+  let duration = await player.load(path);
+  // Sin su versión sin voz (o su mezcla) la canción tiene que sonar igual: con la original, y se avisa.
+  if (duration === null && path !== song.audio.path && onScreen.song?.id === song.id) {
+    if (onScreen.mix) onScreen.mixMissing = true;
+    else {
       onScreen.voiceless = false;
       onScreen.voicelessMissing = true;
-      duration = await player.load(song.audio.path);
     }
-    if (duration === null || onScreen.song?.id !== song.id) return;
-    player.seek(ranges[index]?.start ?? 0);
-    // Enviada a pantalla: empieza a sonar sola, como un video. Restaurada al abrir la consola, no.
-    if (play) player.play();
-    // La otra versión (con o sin voz) lista de antemano, para cambiar en el momento sin silencio.
+    onScreen.path = song.audio.path;
+    duration = await player.load(song.audio.path);
+  }
+  if (duration === null || onScreen.song?.id !== song.id) return;
+  player.seek(ranges[index]?.start ?? 0);
+  // Enviada a pantalla: empieza a sonar sola, como un video. Restaurada al abrir la consola, no.
+  if (play) player.play();
+  // La otra versión (con o sin voz) lista de antemano, para cambiar en el momento sin silencio.
+  if (canMix()) preloadVoiceToggle(song);
+  else {
     const other = song.instrumental && !onScreen.voicelessMissing ? trackPath(song, !onScreen.voiceless) : null;
     if (other) player.preload(other);
-  });
+  }
 }
 
 /** Mostrar la diapositiva n (desde 1). Con pista, la pista salta allí; devuelve false si no es cosa de Media Studio. */

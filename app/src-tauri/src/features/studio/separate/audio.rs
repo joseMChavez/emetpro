@@ -162,6 +162,7 @@ pub fn loudness(audio: &Stereo) -> Option<f64> {
 /// Sube el volumen de `audio` hasta el de `reference`: sin voz, una canción en la que la voz era lo principal
 /// queda muy baja (medido: 9 dB menos en una voz con guitarra). Como mucho +12 dB y sin pasar del 97 % del
 /// máximo, para que nunca sature. No baja nunca el volumen.
+#[cfg(test)]
 pub fn match_loudness(audio: &mut Stereo, reference: &Stereo) -> f64 {
     let (Some(target), Some(current)) = (loudness(reference), loudness(audio)) else { return 0.0 };
     let peak = audio.iter().flatten().fold(0f32, |m, v| m.max(v.abs())) as f64;

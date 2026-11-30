@@ -142,6 +142,22 @@ pub fn pack_studio(song: &MediaSong, mut add: impl FnMut(&str, bool) -> Option<u
     if song.instrumental.is_none() {
         song.voiceless = false;
     }
+    // Las partes viajan enteras o no viajan: con una sola que falte no se podría mezclar.
+    if let Some(stems) = &mut song.stems {
+        let mut all = true;
+        for track in stems.tracks_mut() {
+            match add(&track.path, true) {
+                Some(n) => track.path = file_ref(n),
+                None => all = false,
+            }
+        }
+        if !all {
+            song.stems = None;
+        }
+    }
+    if song.stems.is_none() {
+        song.mix = None;
+    }
     song.background = song.background.as_deref().and_then(|p| add(p, false)).map(file_ref);
     for section in &mut song.sections {
         section.background = section.background.as_deref().and_then(|p| add(p, false)).map(file_ref);
@@ -170,6 +186,21 @@ pub fn unpack_studio(mut song: MediaSong, tracks: &HashMap<usize, String>, backg
     if song.instrumental.is_none() {
         song.voiceless = false;
     }
+    if let Some(stems) = &mut song.stems {
+        let mut all = true;
+        for track in stems.tracks_mut() {
+            match get(tracks, &track.path) {
+                Some(path) => track.path = path,
+                None => all = false,
+            }
+        }
+        if !all {
+            song.stems = None;
+        }
+    }
+    if song.stems.is_none() {
+        song.mix = None;
+    }
     song.background = song.background.as_deref().and_then(|p| get(backgrounds, p));
     for section in &mut song.sections {
         section.background = section.background.as_deref().and_then(|p| get(backgrounds, p));
@@ -186,6 +217,11 @@ pub fn same_studio_song(a: &MediaSong, b: &MediaSong) -> bool {
         }
         if let Some(track) = &mut song.instrumental {
             track.path.clear();
+        }
+        if let Some(stems) = &mut song.stems {
+            for track in stems.tracks_mut() {
+                track.path.clear();
+            }
         }
         song.background = None;
         for section in &mut song.sections {
@@ -301,6 +337,39 @@ mod tests {
             "order": [{"id": "e", "section": "c", "timing": {"startMs": 0, "slides": [{"slide": "a", "startMs": 0}]}}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn las_partes_viajan_todas_o_ninguna() {
+        let mut song = studio_song();
+        song.stems = Some(serde_json::from_value(serde_json::json!({
+            "vocals": {"path": "/casa/pistas/ag-voz.flac", "name": "Voz", "durationMs": 1000},
+            "drums": {"path": "/casa/pistas/ag-bateria.flac", "name": "Batería", "durationMs": 1000},
+            "bass": {"path": "/casa/pistas/ag-bajo.flac", "name": "Bajo", "durationMs": 1000},
+            "other": {"path": "/casa/pistas/ag-resto.flac", "name": "Resto", "durationMs": 1000},
+            "voiceOffDb": 4.5, "voiceLowDb": 1.0
+        })).unwrap());
+        song.mix = Some(serde_json::from_value(serde_json::json!({"drums": "off"})).unwrap());
+        let mut files = Vec::new();
+        let packed = pack_studio(&song, |path, _| {
+            files.push(path.to_string());
+            Some(files.len() - 1)
+        });
+        let stems = packed.stems.as_ref().unwrap();
+        assert_eq!(stems.tracks().map(|t| t.path.as_str()), ["@2", "@3", "@4", "@5"]);
+        assert_eq!(stems.voice_off_db, 4.5);
+        assert!(packed.mix.is_some());
+        let tracks: HashMap<usize, String> = (0..6).map(|i| (i, format!("/iglesia/pistas/{i}.flac"))).collect();
+        let back = unpack_studio(packed.clone(), &tracks, &HashMap::new());
+        assert_eq!(back.stems.as_ref().unwrap().drums.path, "/iglesia/pistas/3.flac");
+        assert!(same_studio_song(&song, &back));
+        // Una parte que no viaja (o no llega): sin partes y sin mezcla, suena la original.
+        let partial = pack_studio(&song, |path, _| (!path.contains("bajo")).then_some(0));
+        assert!(partial.stems.is_none() && partial.mix.is_none());
+        let mut lost = tracks.clone();
+        lost.remove(&4);
+        let back = unpack_studio(packed, &lost, &HashMap::new());
+        assert!(back.stems.is_none() && back.mix.is_none());
     }
 
     #[test]

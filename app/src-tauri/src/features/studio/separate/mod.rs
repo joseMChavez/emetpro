@@ -1,8 +1,9 @@
-// Quitar la voz de una pista (Media Studio, D-029) con htdemucs (Meta, MIT) en ONNX Runtime. El modelo y el motor no
-// van en el instalador: se descargan solo si el usuario lo pide.
+// Separar una pista en voz, batería, bajo y resto (Media Studio, D-029 y D-031) con htdemucs (Meta, MIT) en ONNX
+// Runtime, y mezclarlas. El modelo y el motor no van en el instalador: se descargan solo si el usuario lo pide.
 pub mod audio;
 pub mod demucs;
 pub mod dsp;
+pub mod mixdown;
 pub mod runtime;
 
 #[cfg(test)]

@@ -75,8 +75,10 @@ export const tauriPlatform: Platform = {
   studioSeparatorCancel: () => invoke("plugin:studio|studio_separator_cancel"),
   studioSeparatorRemove: () => invoke("plugin:studio|studio_separator_remove"),
   onSeparatorProgress: (handler) => listen<SeparatorProgress>("separator-progress", (event) => handler(event.payload)),
-  studioPrepare: (path, name, language, prompt, listenTo, voiceless) =>
-    invoke("plugin:studio|studio_prepare", { path, name, language, prompt, listen: listenTo, voiceless }),
+  studioPrepare: (path, names, language, prompt, listenTo, separate) =>
+    invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),
+  studioMix: (stems, mix) => invoke("plugin:studio|studio_mix", { stems, mix }),
+  studioExportStems: (stems, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { stems, title, pickerTitle }),
   onPrepareProgress: (handler) => listen<PrepareProgress>("prepare-progress", (event) => handler(event.payload)),
   studioExport: (title, filterName, fileName, songIds) =>
     invoke("plugin:transfer|studio_export", { title, filterName, fileName, songIds }),

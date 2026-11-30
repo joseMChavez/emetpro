@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.12.3"
+version = "0.13.0"
 description = "EmetPro: projection and live streaming for churches"
 authors = ["joseMChavez"]
 license = "GPL-3.0-only"
@@ -56,6 +56,15 @@ zip = { version = "=9.4.2", default-features = false, features = ["deflate-flate
 # whisper.cpp sin optimizar tarda muchísimo más: también optimizado al compilar para probar.
 [profile.dev.package.whisper-rs-sys]
 opt-level = 3
+
+# Leer audio y escribir FLAC sin optimizar es unas 20 veces más lento: una mezcla de las partes (D-031) tardaba 28 s
+# en la app de prueba en lugar de 1 s. Las dependencias se compilan optimizadas una vez, y la app con una
+# optimización ligera (sigue con información de depuración).
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

@@ -1,0 +1,329 @@
+// La pista separada en partes (voz, batería, bajo y resto) y su mezcla (D-031). Al separar se guardan las cuatro
+// partes en FLAC; al elegir cómo suena cada una, aquí se suman en una sola pista que la consola reproduce como
+// cualquier otra. Mezclar aquí y no en el navegador: cuatro partes decodificadas en Web Audio son más de 400 MB por
+// canción de 5 minutos; la suma se hace en un momento y la consola sigue con un solo buffer y su fundido cruzado.
+use std::path::Path;
+
+use super::audio::{self, Stereo};
+use super::demucs::{self, Stems};
+use crate::features::studio::domain::{Level, LOW_GAIN};
+
+/// Como mucho se sube esto al quitar o bajar la voz (como `audio::match_loudness`).
+const MAX_BOOST_DB: f64 = 12.0;
+/// Nunca más que esto del máximo: la mezcla no satura.
+const PEAK: f32 = 0.97;
+
+/// Cuánto subir la mezcla (dB) con la voz quitada y con la voz baja, para que suene tan fuerte como la original.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VoiceCompensation {
+    pub off_db: f32,
+    pub low_db: f32,
+}
+
+impl VoiceCompensation {
+    pub fn db(&self, voice: Level) -> f32 {
+        match voice {
+            Level::Normal => 0.0,
+            Level::Low => self.low_db,
+            Level::Off => self.off_db,
+        }
+    }
+}
+
+/// Mide la compensación con las partes recién separadas.
+pub fn compensation(stems: &Stems, mix: &Stereo) -> VoiceCompensation {
+    let Some(target) = audio::loudness(mix) else { return VoiceCompensation::default() };
+    let measure = |voice: f32| -> f32 {
+        let rest = stems.instrumental();
+        let with_voice: Stereo = std::array::from_fn(|c| rest[c].iter().zip(&stems.vocals()[c]).map(|(r, v)| r + voice * v).collect());
+        audio::loudness(&with_voice).map_or(0.0, |current| (target - current).clamp(0.0, MAX_BOOST_DB) as f32)
+    };
+    VoiceCompensation { off_db: measure(0.0), low_db: measure(LOW_GAIN) }
+}
+
+/// Guarda cada parte en FLAC, en el orden voz, batería, bajo y resto.
+pub fn save(targets: [&Path; 4], stems: &Stems) -> Result<(), String> {
+    let order = [demucs::VOCALS, demucs::DRUMS, demucs::BASS, demucs::OTHER];
+    for (target, source) in targets.into_iter().zip(order) {
+        audio::write_flac(target, &stems.sources[source])?;
+    }
+    Ok(())
+}
+
+/// Suma las partes (voz, batería, bajo y resto) con su nivel, sube lo que haga falta si la voz está quitada o baja,
+/// y limita los picos por debajo del máximo. Las partes calladas ni se leen.
+pub fn render(parts: [&Path; 4], levels: [Level; 4], compensation: VoiceCompensation) -> Result<Stereo, String> {
+    let mut out: Stereo = [Vec::new(), Vec::new()];
+    for (path, level) in parts.into_iter().zip(levels) {
+        let gain = level.gain();
+        if gain == 0.0 {
+            continue;
+        }
+        let part = audio::decode(path)?;
+        add(&mut out, &part, gain);
+    }
+    if out[0].is_empty() {
+        return Err("todas las partes están quitadas".into());
+    }
+    let boost = 10f32.powf(compensation.db(levels[0]) / 20.0);
+    if boost != 1.0 {
+        for v in out.iter_mut().flatten() {
+            *v *= boost;
+        }
+    }
+    limit(&mut out, PEAK);
+    Ok(out)
+}
+
+/// Anticipación del limitador: baja la ganancia 5 ms antes de cada pico, sin chasquidos.
+const LOOKAHEAD: usize = audio::RATE as usize / 200;
+/// Cuánto recupera por muestra después de un pico (de 0 a 1 en unos 80 ms).
+const RELEASE: f32 = 1.0 / (audio::RATE as f32 * 0.08);
+
+/// Limitador con anticipación: solo baja lo que pasaría de `ceiling`, alrededor de cada pico, y vuelve poco a poco.
+/// Bajar toda la canción por un solo golpe la dejaba varios dB más baja (medido: 3,5 dB menos en una pista muy
+/// masterizada). Garantiza el techo: en cada pico la ganancia es la mínima de una ventana que lo contiene.
+fn limit(audio: &mut Stereo, ceiling: f32) {
+    let frames = audio[0].len().min(audio[1].len());
+    if frames == 0 {
+        return;
+    }
+    // La ganancia que necesita cada instante (1 si no pasa del techo).
+    let need: Vec<f32> = (0..frames)
+        .map(|i| {
+            let peak = audio[0][i].abs().max(audio[1][i].abs());
+            if peak > ceiling { ceiling / peak } else { 1.0 }
+        })
+        .collect();
+    if need.iter().all(|g| *g == 1.0) {
+        return;
+    }
+    // Mínimo de cada ventana [i, i + LOOKAHEAD] (cola monótona): baja antes de que llegue el pico.
+    let mut ahead = vec![1f32; frames];
+    let mut queue = std::collections::VecDeque::<usize>::new();
+    for j in (0..frames).rev() {
+        while queue.back().is_some_and(|&k| need[k] >= need[j]) {
+            queue.pop_back();
+        }
+        queue.push_back(j);
+        while queue.front().is_some_and(|&k| k > j + LOOKAHEAD) {
+            queue.pop_front();
+        }
+        ahead[j] = need[*queue.front().unwrap()];
+    }
+    // Media de las últimas LOOKAHEAD ventanas: una rampa suave que, en cada pico, no pasa de lo que necesita (todas
+    // esas ventanas lo contienen). Y la recuperación, lenta.
+    let mut sum = 0f64;
+    let mut gain = 1f32;
+    for i in 0..frames {
+        sum += ahead[i] as f64;
+        if i >= LOOKAHEAD {
+            sum -= ahead[i - LOOKAHEAD] as f64;
+        }
+        let ramp = (sum / (i + 1).min(LOOKAHEAD) as f64) as f32;
+        // Antes de completar la primera ventana la media no garantiza el techo: se usa el mínimo.
+        let ramp = if i < LOOKAHEAD { ahead[i] } else { ramp };
+        gain = ramp.min(gain + RELEASE);
+        audio[0][i] *= gain;
+        audio[1][i] *= gain;
+    }
+}
+
+/// `out += gain · part`. Las partes pueden diferir en unas muestras (el relleno del último bloque FLAC).
+fn add(out: &mut Stereo, part: &Stereo, gain: f32) {
+    for (o, p) in out.iter_mut().zip(part) {
+        if o.len() < p.len() {
+            o.resize(p.len(), 0.0);
+        }
+        for (a, b) in o.iter_mut().zip(p) {
+            *a += gain * b;
+        }
+    }
+}
+
+/// WAV estéreo de 16 bits a 44,1 kHz: se escribe enseguida (el FLAC tarda segundos) y la mezcla es desechable.
+pub fn write_wav(path: &Path, audio: &Stereo) -> Result<(), String> {
+    use std::io::Write;
+    let frames = audio[0].len().min(audio[1].len());
+    let data = (frames * 4) as u32;
+    let mut bytes = Vec::with_capacity(44 + data as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&audio::RATE.to_le_bytes());
+    bytes.extend_from_slice(&(audio::RATE * 4).to_le_bytes());
+    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    for i in 0..frames {
+        for channel in audio {
+            let v = (channel[i].clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(freq: f32, amp: f32, seconds: f32) -> Stereo {
+        let n = (audio::RATE as f32 * seconds) as usize;
+        let wave: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / audio::RATE as f32).sin() * amp).collect();
+        [wave.clone(), wave]
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("emetpro-mezcla-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn rms(audio: &Stereo) -> f32 {
+        (audio[0].iter().map(|v| v * v).sum::<f32>() / audio[0].len() as f32).sqrt()
+    }
+
+    #[test]
+    fn suma_las_partes_con_su_nivel() {
+        let dir = dir("suma");
+        let parts: Vec<_> = [(220.0, 0.2), (330.0, 0.2), (440.0, 0.2), (550.0, 0.2)]
+            .iter()
+            .enumerate()
+            .map(|(i, (f, a))| {
+                let path = dir.join(format!("p{i}.flac"));
+                audio::write_flac(&path, &tone(*f, *a, 1.0)).unwrap();
+                path
+            })
+            .collect();
+        let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
+        let all = render(paths, [Level::Normal; 4], VoiceCompensation::default()).unwrap();
+        let no_drums = render(paths, [Level::Normal, Level::Off, Level::Normal, Level::Normal], VoiceCompensation::default()).unwrap();
+        // Cuatro tonos iguales sin correlación: quitar uno deja 3/4 de la energía.
+        let ratio = (rms(&no_drums) / rms(&all)).powi(2);
+        assert!((ratio - 0.75).abs() < 0.02, "energía {ratio}");
+        // Bajo es −9 dB de esa parte.
+        let low = render(paths, [Level::Off, Level::Low, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
+        let only = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
+        assert!((20.0 * (rms(&low) / rms(&only)).log10() + 9.0).abs() < 0.1);
+        // Todo quitado no es una mezcla.
+        assert!(render(paths, [Level::Off; 4], VoiceCompensation::default()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sube_sin_voz_pero_no_satura() {
+        let dir = dir("sube");
+        let loud = dir.join("fuerte.flac");
+        audio::write_flac(&loud, &tone(440.0, 0.6, 1.0)).unwrap();
+        let quiet = dir.join("suave.flac");
+        audio::write_flac(&quiet, &tone(330.0, 0.1, 1.0)).unwrap();
+        let paths = [loud.as_path(), quiet.as_path(), quiet.as_path(), quiet.as_path()];
+        let boost = VoiceCompensation { off_db: 6.0, low_db: 3.0 };
+        let plain = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
+        let boosted = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], boost).unwrap();
+        assert!((20.0 * (rms(&boosted) / rms(&plain)).log10() - 6.0).abs() < 0.1);
+        // Con +12 dB la suma pasaría del máximo: se queda en el 97 %.
+        let capped = render(paths, [Level::Off, Level::Normal, Level::Normal, Level::Normal], VoiceCompensation { off_db: 12.0, low_db: 0.0 }).unwrap();
+        let peak = capped.iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak <= PEAK + 1e-4 && peak > 0.9, "pico {peak}");
+        // Con voz normal no se compensa nada.
+        let voice = render(paths, [Level::Normal, Level::Off, Level::Off, Level::Off], boost).unwrap();
+        assert!((rms(&voice) - 0.6 / 2f32.sqrt()).abs() < 0.01);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// De verdad, como la app: separa en partes, las guarda y mezcla varias combinaciones (deja los WAV para oírlos):
+    /// EMETPRO_DATA=<con «separador»> EMETPRO_TRACK=… EMETPRO_OUT=<carpeta>
+    /// cargo test --release separa_y_mezcla_de_verdad -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn separa_y_mezcla_de_verdad() {
+        use crate::features::studio::domain::Mix;
+        use crate::features::studio::prepare;
+        let var = |n: &str| std::path::PathBuf::from(std::env::var(n).unwrap());
+        let out = var("EMETPRO_OUT");
+        std::fs::create_dir_all(&out).unwrap();
+        let names = ["voz", "bateria", "bajo", "resto"].map(|n| out.join(format!("{n}.flac")));
+        let started = std::time::Instant::now();
+        let request = prepare::Request {
+            track: &var("EMETPRO_TRACK"),
+            stems: Some([names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()]),
+            whisper_model: None,
+            language: None,
+            prompt: "",
+        };
+        let compensation = if names.iter().all(|n| n.is_file()) {
+            // Ya separada antes: se miden las mezclas con las mismas partes.
+            let [vocals, drums, bass, other] = names.each_ref().map(|n| audio::decode(n).unwrap());
+            let stems = Stems { sources: [drums, bass, other, vocals] };
+            compensation(&stems, &audio::decode(&var("EMETPRO_TRACK")).unwrap())
+        } else {
+            let prepared = prepare::prepare(&var("EMETPRO_DATA"), request, |_| {}).unwrap_or_else(|_| panic!("separar"));
+            let (ms, compensation) = prepared.stems.unwrap();
+            println!("{ms} ms separados y guardados en {:?}", started.elapsed());
+            compensation
+        };
+        println!("compensación {compensation:?}");
+        let mixes = [
+            ("sin-voz", Mix { vocals: Level::Off, ..Mix::default() }),
+            ("voz-suave", Mix { vocals: Level::Low, ..Mix::default() }),
+            ("sin-bateria", Mix { drums: Level::Off, ..Mix::default() }),
+            ("sin-bajo", Mix { bass: Level::Off, ..Mix::default() }),
+            ("sin-resto", Mix { other: Level::Off, ..Mix::default() }),
+        ];
+        let original = audio::decode(&var("EMETPRO_TRACK")).unwrap();
+        let reference = audio::loudness(&original).unwrap();
+        for (name, mix) in mixes {
+            let t = std::time::Instant::now();
+            let paths = [names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()];
+            let audio = render(paths, mix.levels(), compensation).unwrap();
+            let render_time = t.elapsed();
+            let target = out.join(format!("{name}.wav"));
+            write_wav(&target, &audio).unwrap();
+            let peak = audio.iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
+            println!(
+                "{name}: mezclada en {render_time:?} (+ WAV {:?}), {:.1} LUFS (original {reference:.1}), pico {peak:.2}",
+                t.elapsed() - render_time,
+                audio::loudness(&audio).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn el_limitador_solo_toca_los_picos() {
+        // Un tono suave con un golpe fuerte en medio: bajar toda la canción por el golpe la dejaría a la mitad.
+        let mut audio = tone(440.0, 0.4, 2.0);
+        let middle = audio[0].len() / 2;
+        for channel in audio.iter_mut() {
+            for v in &mut channel[middle..middle + 200] {
+                *v *= 4.0;
+            }
+        }
+        let before = rms(&audio);
+        limit(&mut audio, PEAK);
+        let peak = audio.iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak <= PEAK + 1e-6, "pico {peak}");
+        // Lejos del golpe, intacto; en total casi el mismo volumen.
+        assert!((audio[0][1000] - tone(440.0, 0.4, 2.0)[0][1000]).abs() < 1e-6);
+        assert!(rms(&audio) > before * 0.9, "{} frente a {before}", rms(&audio));
+    }
+
+    #[test]
+    fn el_wav_se_lee_igual() {
+        let dir = dir("wav");
+        let path = dir.join("mezcla.wav");
+        let original = tone(440.0, 0.5, 0.5);
+        write_wav(&path, &original).unwrap();
+        let back = audio::decode(&path).unwrap();
+        assert_eq!(back[0].len(), original[0].len());
+        let worst = original[0].iter().zip(&back[0]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        assert!(worst < 1e-3, "diferencia {worst}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

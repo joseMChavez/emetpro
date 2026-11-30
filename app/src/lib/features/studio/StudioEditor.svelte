@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
-  import { platform, type AudioTrack, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongIssue } from "$lib/platform";
+  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongIssue, type StemPart, type Stems } from "$lib/platform";
   import { saveStudioSong, songCredit } from "./library.svelte";
   import { onScreen } from "./live.svelte";
   import { player } from "./player.svelte";
@@ -15,6 +15,9 @@
   import { keyFromValue, keyLabel, keyValue } from "./keylabel";
   import TrackAssistant from "./TrackAssistant.svelte";
   import VoiceRemover from "./VoiceRemover.svelte";
+  import Mixer from "./Mixer.svelte";
+  import { compact, songMix, withLevel } from "./mix";
+  import { mixPath } from "./mixer";
   import { alignSlides, applySync, heardWords, type PrepareChoice } from "./sync";
   import { heardLines, lyricsDraft } from "./whisper";
   import { parseLyrics } from "./parse";
@@ -72,8 +75,12 @@
   let timedWords = $derived(slideWords(expanded).map((w) => (w ? w.filter((x) => x !== null).length : 0)));
   let playingRow = $derived(syncOpen ? slideAt(starts, player.positionMs) : null);
   let errors = $derived(issues?.filter((i) => i.severity === "error") ?? []);
-  /** La pista cargada es la de esta canción (la original o la sin voz). */
-  let ownTrack = $derived(player.path !== null && (player.path === song.audio?.path || player.path === song.instrumental?.path));
+  /** Lo último que cargó el editor (la original, la sin voz o una mezcla de las partes). */
+  let editorPath = $state<string | null>(null);
+  /** La pista cargada es la de esta canción (la original, la sin voz o su mezcla). */
+  let ownTrack = $derived(
+    player.path !== null && (player.path === song.audio?.path || player.path === song.instrumental?.path || player.path === editorPath),
+  );
   /** La pista de la canción en pantalla está sonando: el editor no la interrumpe. */
   let liveBusy = $derived(player.playing && onScreen.song !== null && !ownTrack);
   let heads = $derived(entryHeads(expanded));
@@ -135,9 +142,12 @@
       }
       song.audio = { path: picked.path, name: picked.name, durationMs: duration };
       song.mode = "track";
-      // La pista sin voz era de la anterior.
+      // La pista sin voz y las partes eran de la anterior.
       song.instrumental = null;
       song.voiceless = false;
+      song.stems = null;
+      song.mix = null;
+      mixMissing = false;
       // Pista nueva, tonalidad por saber: se escucha enseguida.
       song.key = null;
       changed();
@@ -160,18 +170,42 @@
   /** La versión sin voz elegida no se pudo cargar: se trabaja con la original y se avisa. */
   let voicelessMissing = $state(false);
 
+  /** Las partes no se pudieron leer: se trabaja con la original y se avisa. */
+  let mixMissing = $state(false);
+  /** Preparando la mezcla elegida. */
+  let mixBusy = $state(false);
+
+  /** Lo que tiene que sonar en el editor: la mezcla guardada (con partes), con o sin voz, o la original. */
+  async function editorTrackPath(): Promise<string> {
+    const audio = song.audio!;
+    if (song.stems && !mixMissing) {
+      try {
+        return (await mixPath(song, songMix(song))) ?? audio.path;
+      } catch {
+        mixMissing = true;
+        return audio.path;
+      }
+    }
+    return voicelessMissing ? audio.path : trackPath(song)!;
+  }
+
   async function ensureTrack(): Promise<boolean> {
     if (!song.audio || liveBusy) return false;
-    const path = voicelessMissing ? song.audio.path : trackPath(song)!;
+    const path = await editorTrackPath();
     if (player.path === path && player.status === "ready") return true;
     // La otra versión de esta misma canción ya está cargada: se cambia en el mismo punto.
-    if (ownTrack && player.status === "ready" && (await player.switchTo(path))) return true;
+    if (ownTrack && player.status === "ready" && (await player.switchTo(path))) {
+      editorPath = path;
+      return true;
+    }
     let duration = await player.load(path);
     if (duration === null && path !== song.audio.path) {
-      voicelessMissing = true;
+      if (song.stems) mixMissing = true;
+      else voicelessMissing = true;
       duration = await player.load(song.audio.path);
     }
-    if (duration !== null && path === song.audio.path && duration !== song.audio.durationMs) song.audio.durationMs = duration;
+    editorPath = player.path;
+    if (duration !== null && player.path === song.audio.path && duration !== song.audio.durationMs) song.audio.durationMs = duration;
     if (duration !== null) player.setTranspose(song.transpose ?? 0);
     return duration !== null;
   }
@@ -252,9 +286,9 @@
       Object.assign(note, { synced: result2.synced, total: result2.total, review: reviewRows.size });
       syncOpen = true;
     }
-    if (result.instrumental) {
+    if (result.stems) {
       note.voice = true;
-      await useInstrumental(result.instrumental);
+      await useStems(result.stems);
     }
     prepared = note;
     issues = null;
@@ -266,16 +300,60 @@
     if (ownTrack) player.pause();
   }
 
-  // ---- Con voz o sin voz ----
+  // ---- Las partes y su mezcla (D-031) ----
 
-  async function useInstrumental(track: AudioTrack) {
+  /** Recién separada: queda sin voz (para eso se separaba antes) y lo demás normal; se cambia con un clic. */
+  async function useStems(stems: Stems) {
+    mixMissing = false;
     voicelessMissing = false;
-    song.instrumental = track;
-    // Se sacó para usarla: queda elegida (se puede volver a la original con un clic).
-    song.voiceless = true;
+    song.stems = stems;
+    // Lo que se separó antes de la 0.13 (una sola versión sin voz) ya no hace falta.
+    song.instrumental = null;
+    song.voiceless = false;
+    song.mix = { vocals: "off" };
     changed();
-    if (ownTrack) await player.switchTo(track.path);
+    await playEditorMix();
   }
+
+  /** Cambia la mezcla guardada de la canción; si suena en el editor, se oye enseguida en el mismo punto. */
+  async function setMix(part: StemPart, level: Level) {
+    song.mix = compact(withLevel(song.mix, part, level));
+    changed();
+    await playEditorMix();
+  }
+
+  async function playEditorMix() {
+    if (!ownTrack || !song.audio) return;
+    mixBusy = true;
+    try {
+      const path = await editorTrackPath();
+      if (await player.switchTo(path)) editorPath = path;
+    } finally {
+      mixBusy = false;
+    }
+  }
+
+  async function dropStems() {
+    song.stems = null;
+    song.mix = null;
+    mixMissing = false;
+    changed();
+    if (ownTrack && song.audio && (await player.switchTo(song.audio.path))) editorPath = song.audio.path;
+  }
+
+  let exported = $state<number | null>(null);
+
+  async function exportStems() {
+    if (!song.stems) return;
+    exported = null;
+    try {
+      exported = await platform.studioExportStems($state.snapshot(song.stems), song.title.trim() || "EmetPro", t("mix.exportTitle"));
+    } catch (e) {
+      onerror(toMessage(e));
+    }
+  }
+
+  // ---- Con voz o sin voz (canciones separadas antes de la 0.13) ----
 
   async function setVoiceless(voiceless: boolean) {
     song.voiceless = voiceless;
@@ -519,7 +597,7 @@
   function close(saved: MediaSong | null) {
     // La pista del editor se para; la de la canción en pantalla sigue sonando.
     const live = onScreen.song;
-    const liveTrack = live !== null && (player.path === live.audio?.path || player.path === live.instrumental?.path);
+    const liveTrack = live !== null && player.path === onScreen.path;
     if (ownTrack && !liveTrack) player.pause();
     player.setRate(1);
     // Fuera del editor, el tono es el de la canción en pantalla (si es esta pista) o el original.
@@ -591,10 +669,22 @@
       <ToneControl value={song.transpose ?? 0} songKey={song.key} onchange={setTone} disabled={liveBusy} />
       <p class="muted small">{t("studio.tone.hint")}</p>
       {#if voicelessMissing && song.instrumental}<p class="warn small" role="status">{t("separator.missingEditor")}</p>{/if}
-      {#if song.instrumental}
+      {#if mixMissing && song.stems}<p class="warn small" role="status">{t("mix.missingEditor")}</p>{/if}
+      {#if song.stems}
+        <div class="mix-box">
+          <span class="label">{t("mix.title")}</span>
+          <Mixer mix={song.mix ?? null} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
+          <p class="muted small">{t("mix.hint")}</p>
+          <div class="mix-actions">
+            <button type="button" class="btn ghost small-btn" onclick={exportStems} disabled={liveBusy || mixMissing}>{t("mix.export")}</button>
+            <button type="button" class="btn ghost small-btn" onclick={dropStems} disabled={liveBusy}>{t("mix.remove")}</button>
+            {#if exported !== null}<span class="muted small" role="status">{t("mix.exported", { n: exported })}</span>{/if}
+          </div>
+        </div>
+      {:else if song.instrumental}
         <VoiceRemover voiceless={!!song.voiceless} disabled={liveBusy} onvoice={setVoiceless} onremove={dropInstrumental} />
       {/if}
-      <TrackAssistant audio={song.audio} title={song.title} {hasLyrics} hasInstrumental={!!song.instrumental} disabled={liveBusy} prepare={pauseForPrepare} onprepared={usePrepared} />
+      <TrackAssistant audio={song.audio} title={song.title} {hasLyrics} hasStems={!!song.stems} disabled={liveBusy} prepare={pauseForPrepare} onprepared={usePrepared} />
       {#if prepared}
         <div class="prepared" role="status">
           {#if prepared.lyrics}<p class="small">{t("prepare.lyricsDone")}</p>{/if}
@@ -808,6 +898,9 @@
   .name { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .field.compact { width: auto; min-height: 36px; padding: 4px 8px; }
   .small-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+  .mix-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+  .mix-box p { margin: 0; }
+  .mix-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   textarea { resize: vertical; font-size: 15px; line-height: 1.45; }
   .paste { display: flex; flex-direction: column; gap: 6px; }
   .section-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }

@@ -47,6 +47,18 @@ pub enum Command {
     TrackTone { semitones: i8 },
     /// Con voz o sin voz (si la canción tiene versión sin voz).
     TrackVoice { voiceless: bool },
+    /// Cómo suena una parte de la pista (si la canción tiene partes, D-031).
+    TrackMix { part: MixPart, level: crate::features::studio::domain::Level },
+}
+
+/// Las partes de una pista separada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MixPart {
+    Vocals,
+    Drums,
+    Bass,
+    Other,
 }
 
 /// El texto principal o, en la Biblia, la segunda versión.
@@ -158,6 +170,12 @@ mod tests {
         assert_eq!(Command::parse(r#"{"type":"trackTone","semitones":300}"#), None);
         assert_eq!(Command::parse(r#"{"type":"trackVoice","voiceless":true}"#), Some(Command::TrackVoice { voiceless: true }));
         assert_eq!(Command::parse(r#"{"type":"trackVoice"}"#), None);
+        assert_eq!(
+            Command::parse(r#"{"type":"trackMix","part":"drums","level":"off"}"#),
+            Some(Command::TrackMix { part: MixPart::Drums, level: crate::features::studio::domain::Level::Off })
+        );
+        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"piano","level":"off"}"#), None);
+        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"bass","level":"loud"}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":0}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":-1}"#), None);
         assert_eq!(Command::parse(r#"{"type":"showSheet","id":"h1"}"#), Some(Command::ShowSheet { id: "h1".into() }));

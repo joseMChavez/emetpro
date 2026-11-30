@@ -5,7 +5,9 @@
   import { t } from "$lib/i18n/index.svelte";
   import type { OutputContent } from "$lib/platform";
   import { studio, loadStudio } from "./library.svelte";
-  import { attach, canChooseVoice, finishSong, follow, goTo, onScreen, sectionTarget, sectionsOnScreen, setVoiceless, synced, toggleLoop, trackReady } from "./live.svelte";
+  import { attach, canChooseVoice, canMix, finishSong, follow, goTo, onScreen, sectionTarget, sectionsOnScreen, setLevel, setVoiceless, synced, toggleLoop, trackReady } from "./live.svelte";
+  import type { Level, StemPart } from "$lib/platform";
+  import Mixer from "./Mixer.svelte";
   import { player } from "./player.svelte";
   import { sectionName } from "./names";
   import BehindTrack from "./BehindTrack.svelte";
@@ -39,8 +41,18 @@
   let song = $derived(onScreen.song);
   let sections = $derived(song ? (void onScreen.index, sectionsOnScreen()) : []);
   let withTrack = $derived(song?.mode === "track" && song.audio !== null);
-  /** La pista que se está cargando o que falló es de esta canción (con o sin voz). */
-  let ownPath = $derived(player.path !== null && (player.path === song?.audio?.path || player.path === song?.instrumental?.path));
+  /** La pista que se está cargando o que falló es de esta canción (con o sin voz, o su mezcla). */
+  let ownPath = $derived(
+    player.path !== null && (player.path === onScreen.path || player.path === song?.audio?.path || player.path === song?.instrumental?.path),
+  );
+  let mixFailed = $state(false);
+
+  async function changeLevel(part: StemPart, level: Level) {
+    mixFailed = false;
+    const done = await setLevel(part, level);
+    // Si no se aplicó porque se pidió otro cambio encima, no es un fallo.
+    if (!done && !onScreen.mixing) mixFailed = true;
+  }
 
   function jump(sectionId: string) {
     const n = sectionTarget(sectionId);
@@ -85,7 +97,12 @@
         <!-- Si quien dirige pide otro tono en el momento: dura hasta la próxima canción (el guardado, en el editor). -->
         <ToneControl value={player.transpose} songKey={onScreen.song?.key} onchange={(n) => player.setTranspose(n)} />
         {#if onScreen.voicelessMissing}<p class="notice small" role="status">{t("separator.missing")}</p>{/if}
-        {#if canChooseVoice()}
+        {#if onScreen.mixMissing}<p class="notice small" role="status">{t("mix.missing")}</p>{/if}
+        {#if canMix()}
+          <!-- Quitar o suavizar lo que se toca en vivo, en el momento: sigue en el mismo punto, con un fundido. -->
+          <Mixer mix={onScreen.mix} busy={onScreen.mixing} compact onchange={changeLevel} />
+          {#if mixFailed}<p class="notice small" role="status">{t("mix.failed")}</p>{/if}
+        {:else if canChooseVoice()}
           <!-- Si quien dirige no llegó, sin voz al momento (o al revés): sigue en el mismo punto, sin silencio. -->
           <div class="voice" role="group" aria-label={t("separator.plays")}>
             <span class="muted small">{t("separator.plays")}</span>

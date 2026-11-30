@@ -74,6 +74,8 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::studio_separator_cancel,
             commands::studio_separator_remove,
             commands::studio_prepare,
+            commands::studio_mix,
+            commands::studio_export_stems,
         ])
         .build()
 }

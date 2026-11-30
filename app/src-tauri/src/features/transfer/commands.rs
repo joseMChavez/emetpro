@@ -832,7 +832,8 @@ fn place(
             map.insert(f, copy.to_string_lossy().into_owned());
             Ok(())
         };
-        for track in song.audio.iter().chain(song.instrumental.iter()) {
+        let stems = song.stems.iter().flat_map(|s| s.tracks());
+        for track in song.audio.iter().chain(song.instrumental.iter()).chain(stems) {
             copy_ref(&track.path, true)?;
         }
         for path in song.background.iter().chain(song.sections.iter().filter_map(|s| s.background.as_ref())) {

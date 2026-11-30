@@ -11,6 +11,7 @@
   import BoardPad from "./BoardPad.svelte";
   import RemoteChat from "./RemoteChat.svelte";
   import { keyWithTone } from "$lib/features/studio/keylabel";
+  import { isSilent, LEVELS, levelOf, PARTS, withLevel } from "$lib/features/studio/mix";
   import { hiddenAt, sectionOf, summaries } from "$lib/features/plans/sections";
   import { folded, setFolded, toggleFold, unfold } from "$lib/features/plans/fold.svelte";
   import { applyMessage, applyOp, emptyBoard, type Board, type BoardOp } from "./board";
@@ -570,7 +571,29 @@
                 </div>
                 {#if studio.key}<p class="studio-key">♪ {keyWithTone(studio.key, tone)}</p>{/if}
               {/if}
-              {#if studio.voiceless !== undefined && studio.voiceless !== null}
+              {#if studio.mix}
+                {@const mix = studio.mix}
+                <!-- Quitar o suavizar lo que se toca en vivo (D-031): igual que en la consola. -->
+                <div class="studio-mix" role="group" aria-label={t("mix.title")} aria-busy={studio.mixing}>
+                  {#each PARTS as part (part)}
+                    {@const current = levelOf(mix, part)}
+                    <div class="studio-row mix-part" role="radiogroup" aria-label={t(`mix.part.${part}`)}>
+                      <span class="muted">{t(`mix.part.${part}`)}</span>
+                      {#each LEVELS as level (level)}
+                        <button
+                          class="btn"
+                          role="radio"
+                          aria-checked={current === level}
+                          class:off={level === "off"}
+                          disabled={connection !== "open" || (current !== level && isSilent(withLevel(mix, part, level)))}
+                          onclick={() => current !== level && command({ type: "trackMix", part, level })}>{t(`mix.level.${level}`)}</button
+                        >
+                      {/each}
+                    </div>
+                  {/each}
+                  {#if studio.mixing}<p class="muted small">{t("mix.mixing")}</p>{/if}
+                </div>
+              {:else if studio.voiceless !== undefined && studio.voiceless !== null}
                 {@const voiceless = studio.voiceless}
                 <div class="studio-row voice" role="group" aria-label={t("separator.plays")}>
                   <span class="muted">{t("separator.plays")}</span>
@@ -1027,6 +1050,13 @@
   .studio-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .studio-row.tone { align-items: center; }
   .studio-row.voice { align-items: center; }
+  .studio-mix { display: flex; flex-direction: column; gap: 6px; }
+  .studio-mix p { margin: 0; }
+  .studio-row.mix-part { align-items: center; flex-wrap: nowrap; }
+  .studio-row.mix-part > .muted { width: 4.8em; flex: none; }
+  .studio-row.mix-part .btn { flex: 1; min-width: 0; padding: 0 6px; }
+  .studio-row.mix-part .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
+  .studio-row.mix-part .btn.off[aria-checked="true"] { border-color: var(--live); background: var(--live-soft); }
   .studio-row.voice .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .studio-row.tone .btn { min-width: 52px; font-size: 20px; font-weight: 700; }
   .studio-behind { margin: 0; font-weight: 700; color: var(--live); }

@@ -279,7 +279,7 @@ pub fn separate(data: &Path, track: &Path, target: &Path, mut step: impl FnMut(S
     let mix = audio::decode(track).map_err(SeparatorError::Failed)?;
     let stems = separate_audio(data, &mix, &mut |k, n| step(Step::Separating(k, n)))?;
     step(Step::Saving);
-    save_instrumental(target, stems.instrumental, &mix)?;
+    save_instrumental(target, stems.instrumental(), &mix)?;
     Ok(duration_ms(&mix))
 }
 
@@ -287,7 +287,9 @@ pub fn duration_ms(audio: &audio::Stereo) -> u32 {
     (audio[0].len() as u64 * 1000 / audio::RATE as u64) as u32
 }
 
-/// Guarda el instrumental al volumen de la original (ver `audio::match_loudness`).
+/// Guarda el instrumental al volumen de la original (ver `audio::match_loudness`). Desde la 0.13 la app guarda las
+/// partes (`mixdown`); esto queda para las pruebas de calidad del separador.
+#[cfg(test)]
 pub fn save_instrumental(target: &Path, mut instrumental: audio::Stereo, mix: &audio::Stereo) -> Result<(), SeparatorError> {
     audio::match_loudness(&mut instrumental, mix);
     audio::write_flac(target, &instrumental).map_err(SeparatorError::Failed)
@@ -426,7 +428,7 @@ mod tests {
         println!("20 s separados en {:?}", started.elapsed());
         let golden = read("clip_instrumental");
         for channel in 0..2 {
-            let db = super::super::tests::sdr(&golden[channel * half..(channel + 1) * half], &stems.instrumental[channel]);
+            let db = super::super::tests::sdr(&golden[channel * half..(channel + 1) * half], &stems.instrumental()[channel]);
             println!("instrumental canal {channel}: {db:.1} dB frente a Python");
             assert!(db > 60.0);
         }

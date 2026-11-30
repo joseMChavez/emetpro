@@ -274,7 +274,28 @@ export interface MediaSong {
   instrumental?: AudioTrack | null;
   /** Suena la pista sin voz en lugar de la original. */
   voiceless?: boolean;
+  /** La pista separada en voz, batería, bajo y resto (D-031). Con partes, `mix` reemplaza a `voiceless`. */
+  stems?: Stems | null;
+  /** Cómo suena cada parte; ausente = todas normales (suena la original). */
+  mix?: Mix | null;
 }
+
+/** Las partes de una pista: duran lo mismo que la original y sirven los mismos tiempos. */
+export interface Stems {
+  vocals: AudioTrack;
+  drums: AudioTrack;
+  bass: AudioTrack;
+  /** Lo que no es voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. */
+  other: AudioTrack;
+  /** Cuánto se sube la mezcla con la voz quitada o baja (lo mide el separador). */
+  voiceOffDb: number;
+  voiceLowDb: number;
+}
+
+export type StemPart = "vocals" | "drums" | "bass" | "other";
+/** Normal, bajo (−9 dB) o quitado. */
+export type Level = "normal" | "low" | "off";
+export type Mix = Partial<Record<StemPart, Level>>;
 
 /** Tónica en semitonos desde Do (0 = Do, 7 = Sol) y si es menor. */
 export interface MusicalKey {
@@ -286,7 +307,7 @@ export type IssueCode =
   | "missingTitle" | "invalidReference" | "missingId" | "duplicateId" | "emptyOrder" | "unknownSection" | "trackWithoutAudio" | "invalidAudio"
   | "timeOutOfTrack" | "entriesOutOfOrder" | "sameEntryStart" | "unknownSlide" | "duplicateCue" | "slidesOutOfOrder" | "slideOutsideEntry"
   | "linesOutOfOrder" | "lineOutsideSlide" | "lineEndBeforeStart" | "linesOverlap" | "wordsOutOfOrder" | "wordOutsideLine"
-  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing";
+  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing" | "stemsMissing" | "silentMix";
 
 export interface SongIssue {
   code: IssueCode;
@@ -650,10 +671,15 @@ export interface Platform {
   studioSeparatorRemove(): Promise<void>;
   onSeparatorProgress(handler: (progress: SeparatorProgress) => void): Promise<() => void>;
   /**
-   * Prepara una canción con su pista de una vez (D-029): lee la pista, separa la voz si hay separador (y guarda la
-   * versión sin voz si `voiceless`), y si `listen` oye la letra con Whisper. `language` "" = que lo adivine.
+   * Prepara una canción con su pista de una vez (D-029): lee la pista, la separa si hay separador (y guarda las
+   * partes si `separate`, con los nombres `names`: voz, batería, bajo y resto), y si `listen` oye la letra con
+   * Whisper. `language` "" = que lo adivine.
    */
-  studioPrepare(path: string, name: string, language: string, prompt: string, listen: boolean, voiceless: boolean): Promise<PreparedTrack>;
+  studioPrepare(path: string, names: string[], language: string, prompt: string, listen: boolean, separate: boolean): Promise<PreparedTrack>;
+  /** La pista con esa mezcla de las partes (se hace la primera vez y se reutiliza): su ruta para `studioReadAudio`. */
+  studioMix(stems: Stems, mix: Mix): Promise<string>;
+  /** Copia las partes a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
+  studioExportStems(stems: Stems, title: string, pickerTitle: string): Promise<number | null>;
   onPrepareProgress(handler: (progress: PrepareProgress) => void): Promise<() => void>;
 
   // Planes del culto (features/plans)
@@ -795,8 +821,8 @@ export type PrepareProgress =
 export interface PreparedTrack {
   /** Lo que se oyó, con el tiempo de cada palabra (vacío si no se pidió oír). */
   segments: WhisperSegment[];
-  /** La versión sin voz, si se pidió. */
-  instrumental: AudioTrack | null;
+  /** Las partes, si se pidieron. */
+  stems: Stems | null;
   /** Se oyó la voz separada (más fiable que la mezcla). */
   cleanVoice: boolean;
   /** Dónde arranca a cantar la voz separada (ms). */

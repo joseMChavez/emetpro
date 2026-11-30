@@ -12,7 +12,7 @@ import { openPlan } from "$lib/features/plans/plans.svelte";
 import { detail, icon, problem, session, title } from "$lib/features/plans/items.svelte";
 import { pageCount, pageJpeg } from "$lib/features/output/pdf";
 import type { RemoteCanvas, RemoteItem, RemoteLive, RemotePlan, RemoteStatus, RemoteStrip, RemoteStudio } from "./protocol";
-import { behind as studioBehind, behindStatus, onScreen as studioOnScreen, sectionsOnScreen, trackReady as studioTrackReady } from "$lib/features/studio/live.svelte";
+import { behind as studioBehind, behindStatus, canMix as studioCanMix, onScreen as studioOnScreen, sectionsOnScreen, trackReady as studioTrackReady } from "$lib/features/studio/live.svelte";
 import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
 import { layerKey } from "./board";
@@ -258,7 +258,9 @@ function studioOf(): RemoteStudio | null {
     loop: studioOnScreen.loop,
     transpose: studioPlayer.transpose,
     key: song.key ?? null,
-    voiceless: song.instrumental ? studioOnScreen.voiceless : null,
+    voiceless: !studioOnScreen.mix && song.instrumental ? studioOnScreen.voiceless : null,
+    mix: studioCanMix() ? studioOnScreen.mix : null,
+    mixing: studioOnScreen.mixing,
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];
