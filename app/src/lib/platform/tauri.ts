@@ -110,6 +110,8 @@ export const tauriPlatform: Platform = {
   remoteChatSend: (to, text, replies) => invoke("plugin:remote|remote_chat_send", { to, text, replies }),
   remoteChatClose: (id) => invoke("plugin:remote|remote_chat_close", { id }),
   remoteChatPhrases: (phrases) => invoke("plugin:remote|remote_chat_phrases", { phrases }),
+  remoteBandDecide: (id, grant) => invoke("plugin:remote|remote_band_decide", { id, grant }),
+  remoteBandRelease: (device) => invoke("plugin:remote|remote_band_release", { device }),
   remoteNotify: (title, body, always) => invoke("plugin:remote|remote_notify", { title, body, always }),
   onRemoteChat: (handler) => listen<ConsoleChat>("remote-chat", (event) => handler(event.payload)),
   transferImportPick: (title, filterName) => invoke("plugin:transfer|transfer_import_pick", { title, filterName }),

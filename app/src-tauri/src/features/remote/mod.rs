@@ -46,6 +46,8 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::remote_chat_send,
             commands::remote_chat_close,
             commands::remote_chat_phrases,
+            commands::remote_band_decide,
+            commands::remote_band_release,
             commands::remote_notify,
         ])
         .setup(|app, _api| {
@@ -115,6 +117,10 @@ impl ChatHub {
 
     pub fn phone_view(&self, device: &str) -> String {
         self.chat.lock().unwrap().phone_view(device)
+    }
+
+    pub fn is_musician(&self, device: &str) -> bool {
+        self.chat.lock().unwrap().is_musician(device)
     }
 }
 

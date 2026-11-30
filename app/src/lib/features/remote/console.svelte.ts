@@ -12,7 +12,7 @@ import { openPlan } from "$lib/features/plans/plans.svelte";
 import { detail, icon, problem, session, title } from "$lib/features/plans/items.svelte";
 import { pageCount, pageJpeg } from "$lib/features/output/pdf";
 import type { RemoteCanvas, RemoteItem, RemoteLive, RemotePlan, RemoteStatus, RemoteStrip, RemoteStudio } from "./protocol";
-import { behind as studioBehind, behindStatus, canMix as studioCanMix, onScreen as studioOnScreen, sectionsOnScreen, trackReady as studioTrackReady } from "$lib/features/studio/live.svelte";
+import { behind as studioBehind, behindStatus, canMix as studioCanMix, nextSection, onScreen as studioOnScreen, sectionsOnScreen, trackReady as studioTrackReady } from "$lib/features/studio/live.svelte";
 import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
 import { layerKey } from "./board";
@@ -252,6 +252,7 @@ function studioOf(): RemoteStudio | null {
     return { playing: studioPlayer.playing, finishing: studioPlayer.finishing, loop: studioBehind.loop, transpose: studioPlayer.transpose, sections: [], behind: background };
   }
   void studioOnScreen.index;
+  const next = nextSection();
   return {
     playing: song.mode === "track" && studioTrackReady() ? studioPlayer.playing : null,
     finishing: studioPlayer.finishing,
@@ -261,6 +262,7 @@ function studioOf(): RemoteStudio | null {
     voiceless: !studioOnScreen.mix && song.instrumental ? studioOnScreen.voiceless : null,
     mix: studioCanMix() ? studioOnScreen.mix : null,
     mixing: studioOnScreen.mixing,
+    next: next ? sectionName(song, next) : null,
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];

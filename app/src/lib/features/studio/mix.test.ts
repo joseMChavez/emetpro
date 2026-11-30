@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MediaSong } from "$lib/platform/types";
-import { compact, isOriginal, isSilent, levelOf, sameMix, songMix, voiceToggled, withLevel } from "./mix";
+import { bandMix, compact, isOriginal, isSilent, levelOf, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
 
 describe("mezcla de las partes", () => {
   it("sin nada guardado, todo normal", () => {
@@ -36,5 +36,29 @@ describe("mezcla de las partes", () => {
     const separated = { ...song, stems: {} } as unknown as MediaSong;
     expect(songMix(separated)).toEqual({ drums: "off" });
     expect(songMix({ ...separated, mix: null })).toEqual({});
+  });
+});
+
+describe("la banda en vivo", () => {
+  it("cada instrumento quita o suaviza su parte", () => {
+    expect(bandMix([])).toEqual({});
+    expect(bandMix(["drums", null, "vocals"])).toEqual({ drums: "off", vocals: "off" });
+    // Piano y guitarra van en «resto» con todo lo demás: se suaviza, no se quita.
+    expect(bandMix(["piano", "electricGuitar"])).toEqual({ other: "low" });
+    expect(bandMix(["other"])).toEqual({});
+  });
+
+  it("encima de la mezcla de la canción", () => {
+    expect(withBand({ vocals: "low", drums: "off" }, { vocals: "off" })).toEqual({ vocals: "off", drums: "off" });
+  });
+
+  it("al cambiar la banda, lo demás se queda", () => {
+    const song = { vocals: "off" } as const;
+    // Entra el baterista mientras suena, con el bajo suavizado a mano.
+    expect(rebanded({ vocals: "off", bass: "low" }, song, {}, { drums: "off" })).toEqual({ vocals: "off", bass: "low", drums: "off" });
+    // Se va el baterista: la batería vuelve a como estaba en la canción.
+    expect(rebanded({ vocals: "off", drums: "off" }, song, { drums: "off" }, {})).toEqual({ vocals: "off" });
+    // Se va el cantante: la voz vuelve a la guardada (quitada en esta canción).
+    expect(rebanded({ vocals: "off" }, song, { vocals: "off" }, {})).toEqual({ vocals: "off" });
   });
 });

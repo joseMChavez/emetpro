@@ -10,8 +10,9 @@
   import type { PhoneChat, PhoneMessage, RemoteCommand, RemoteStatus, ServerMessage } from "./protocol";
   import BoardPad from "./BoardPad.svelte";
   import RemoteChat from "./RemoteChat.svelte";
+  import RemoteMusician from "./RemoteMusician.svelte";
   import { keyWithTone } from "$lib/features/studio/keylabel";
-  import { isSilent, LEVELS, levelOf, PARTS, withLevel } from "$lib/features/studio/mix";
+  import PhoneMixer from "./PhoneMixer.svelte";
   import { hiddenAt, sectionOf, summaries } from "$lib/features/plans/sections";
   import { folded, setFolded, toggleFold, unfold } from "$lib/features/plans/fold.svelte";
   import { applyMessage, applyOp, emptyBoard, type Board, type BoardOp } from "./board";
@@ -37,6 +38,50 @@
   let status = $state<RemoteStatus | null>(null);
   /** Mensajes con la consola (RemoteChat.svelte). */
   let chat = $state<PhoneChat | null>(null);
+  let chatBox = $state<ReturnType<typeof RemoteChat>>();
+  const MUSICIAN_STORAGE = "emetpro-remote-musician";
+  /** Remoto del músico (D-032): este teléfono es de un músico. Se recuerda en el teléfono. */
+  let musician = $state(readMusician());
+
+  function readMusician(): boolean {
+    try {
+      return localStorage.getItem(MUSICIAN_STORAGE) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  const HINT_STORAGE = "emetpro-remote-musician-hint";
+  /** La invitación a entrar como músico, hasta que se entra o se dice «No toco». */
+  let musicianHint = $state(readHint());
+
+  function readHint(): boolean {
+    try {
+      return localStorage.getItem(HINT_STORAGE) !== "no";
+    } catch {
+      return true;
+    }
+  }
+
+  function hideHint() {
+    musicianHint = false;
+    try {
+      localStorage.setItem(HINT_STORAGE, "no");
+    } catch {
+      // Sin almacenamiento: vale mientras la página siga abierta.
+    }
+  }
+
+  function setMusician(on: boolean) {
+    if (on) hideHint();
+    musician = on;
+    try {
+      if (on) localStorage.setItem(MUSICIAN_STORAGE, "1");
+      else localStorage.removeItem(MUSICIAN_STORAGE);
+    } catch {
+      // Sin almacenamiento: vale mientras la página siga abierta.
+    }
+  }
   /** Sube cada vez que se abre la conexión: el teléfono vuelve a presentarse. */
   let link = $state(0);
   let step = $state<Step>({ kind: "books" });
@@ -449,10 +494,16 @@
     <div class="head-right">
       <span class="conn" class:ok={connection === "open"}>
         <span class="dot" aria-hidden="true"></span>
-        {connection === "open" ? t("remote.connected") : connection === "connecting" ? t("remote.connecting") : ""}
+        <span class="conn-label">{connection === "open" ? t("remote.connected") : connection === "connecting" ? t("remote.connecting") : ""}</span>
       </span>
       {#if connection !== "noKey" && connection !== "rejected"}
-        <RemoteChat {chat} online={connection === "open"} {link} send={talk} />
+        {#if !musician}
+          <button class="btn ghost icon musician-open" onclick={() => setMusician(true)} disabled={connection !== "open"} aria-label={t("musician.open")} title={t("musician.open")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
+            <span class="wide-only">{t("musician.open")}</span>
+          </button>
+        {/if}
+        <RemoteChat bind:this={chatBox} {chat} online={connection === "open"} {link} send={talk} />
       {/if}
       {#if canFullscreen}
         <button class="btn ghost icon" onclick={toggleFullscreen} aria-label={t(fullscreen ? "remote.exitFullscreen" : "remote.fullscreen")}>
@@ -466,8 +517,21 @@
 
   {#if connection === "noKey" || connection === "rejected"}
     <p class="notice">{t(connection === "noKey" ? "remote.noKey" : "remote.rejected")}</p>
+  {:else if musician}
+    {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
+    <RemoteMusician {status} {chat} online={connection === "open"} {link} send={talk} {command} onleave={() => setMusician(false)} onname={() => chatBox?.askName()} />
   {:else}
     {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
+    {#if musicianHint}
+      <!-- El remoto del músico (D-032) no se adivina con una nota en la cabecera: se ofrece una vez, en grande. -->
+      <section class="card musician-hint">
+        <p><strong>🎵 {t("musician.hintTitle")}</strong> {t("musician.hintText")}</p>
+        <div class="hint-actions">
+          <button class="btn primary" onclick={() => setMusician(true)} disabled={connection !== "open"}>{t("musician.open")}</button>
+          <button class="btn ghost" onclick={hideHint}>{t("musician.notMe")}</button>
+        </div>
+      </section>
+    {/if}
 
     <section class="card live" aria-live="polite">
       <div class="live-head">
@@ -572,27 +636,8 @@
                 {#if studio.key}<p class="studio-key">♪ {keyWithTone(studio.key, tone)}</p>{/if}
               {/if}
               {#if studio.mix}
-                {@const mix = studio.mix}
                 <!-- Quitar o suavizar lo que se toca en vivo (D-031): igual que en la consola. -->
-                <div class="studio-mix" role="group" aria-label={t("mix.title")} aria-busy={studio.mixing}>
-                  {#each PARTS as part (part)}
-                    {@const current = levelOf(mix, part)}
-                    <div class="studio-row mix-part" role="radiogroup" aria-label={t(`mix.part.${part}`)}>
-                      <span class="muted">{t(`mix.part.${part}`)}</span>
-                      {#each LEVELS as level (level)}
-                        <button
-                          class="btn"
-                          role="radio"
-                          aria-checked={current === level}
-                          class:off={level === "off"}
-                          disabled={connection !== "open" || (current !== level && isSilent(withLevel(mix, part, level)))}
-                          onclick={() => current !== level && command({ type: "trackMix", part, level })}>{t(`mix.level.${level}`)}</button
-                        >
-                      {/each}
-                    </div>
-                  {/each}
-                  {#if studio.mixing}<p class="muted small">{t("mix.mixing")}</p>{/if}
-                </div>
+                <PhoneMixer mix={studio.mix} mixing={studio.mixing} online={connection === "open"} {command} />
               {:else if studio.voiceless !== undefined && studio.voiceless !== null}
                 {@const voiceless = studio.voiceless}
                 <div class="studio-row voice" role="group" aria-label={t("separator.plays")}>
@@ -1050,13 +1095,22 @@
   .studio-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .studio-row.tone { align-items: center; }
   .studio-row.voice { align-items: center; }
-  .studio-mix { display: flex; flex-direction: column; gap: 6px; }
-  .studio-mix p { margin: 0; }
-  .studio-row.mix-part { align-items: center; flex-wrap: nowrap; }
-  .studio-row.mix-part > .muted { width: 4.8em; flex: none; }
-  .studio-row.mix-part .btn { flex: 1; min-width: 0; padding: 0 6px; }
-  .studio-row.mix-part .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
-  .studio-row.mix-part .btn.off[aria-checked="true"] { border-color: var(--live); background: var(--live-soft); }
+  .musician-open { gap: 6px; }
+  .musician-hint { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-color: var(--accent); }
+  .musician-hint p { margin: 0; line-height: 1.4; }
+  .hint-actions { display: flex; gap: 8px; }
+  .hint-actions .btn { flex: 1; }
+  .musician-open svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+  /* En un teléfono pequeño no cabe «Conectado»: queda el punto verde, que dice lo mismo. */
+  @media (max-width: 400px) {
+    .conn-label { display: none; }
+  }
+  /* En un teléfono no cabe el texto: solo la nota, como el botón de mensajes. */
+  .wide-only { display: none; }
+  @media (min-width: 520px) {
+    .musician-open { width: auto; padding: 0 12px; }
+    .wide-only { display: inline; font-size: 14px; }
+  }
   .studio-row.voice .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .studio-row.tone .btn { min-width: 52px; font-size: 20px; font-weight: 700; }
   .studio-behind { margin: 0; font-weight: 700; color: var(--live); }

@@ -5,7 +5,7 @@ import { settings } from "$lib/core/settings.svelte";
 import { toMessage, type Message } from "$lib/core/messages";
 import { t, type MessageKey } from "$lib/i18n/index.svelte";
 import { platform } from "$lib/platform";
-import type { ChatNote, ChatPerson, ConsoleChat } from "./protocol";
+import type { ChatClaim, ChatNote, ChatPerson, ConsoleChat, Instrument } from "./protocol";
 
 export interface NotePreset {
   text: string;
@@ -19,11 +19,18 @@ export const chat = $state({
   error: null as Message | null,
   /** Respuestas que ya se vieron en la consola (para no seguir avisando de ellas). */
   acknowledged: [] as string[],
+  /** Instrumentos pedidos que ya tenía otro músico: los decide la consola (D-032). */
+  claims: [] as ChatClaim[],
+  /** Músicos desconectados de los que ya se eligió «esperar» (no se vuelve a preguntar). */
+  waiting: [] as string[],
 });
 
 function apply(view: ConsoleChat) {
   chat.people = view.people;
   chat.notes = view.notes;
+  chat.claims = view.claims ?? [];
+  // Volvió a conectarse: si se va otra vez, se vuelve a preguntar.
+  chat.waiting = chat.waiting.filter((d) => chat.people.some((p) => p.device === d && p.online === 0));
 }
 
 /** Mantiene al día los mensajes. Devuelve la función para dejar de escuchar. */
@@ -122,4 +129,28 @@ export function ago(at: number, now: number): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return t("chat.agoMinutes", { n: minutes });
   return t("chat.agoHours", { n: Math.round(minutes / 60) });
+}
+
+// ---- Remoto del músico (D-032) ----
+
+/** Los instrumentos de la banda (conectados o no: hasta que la consola los libera, su parte sigue quitada). */
+export function bandInstruments(): Instrument[] {
+  return chat.people.flatMap((p) => (p.instrument ? [p.instrument] : []));
+}
+
+/** Músicos que se desconectaron y de los que aún no se decidió si su parte vuelve a sonar. */
+export function gone(): ChatPerson[] {
+  return chat.people.filter((p) => p.instrument && p.online === 0 && !chat.waiting.includes(p.device));
+}
+
+export function keepWaiting(device: string) {
+  if (!chat.waiting.includes(device)) chat.waiting.push(device);
+}
+
+export function releaseMusician(device: string) {
+  platform.remoteBandRelease(device).catch(() => {});
+}
+
+export function decideClaim(id: string, grant: boolean) {
+  platform.remoteBandDecide(id, grant).catch(() => {});
 }

@@ -174,7 +174,11 @@ async fn client(shared: Shared, mut socket: WebSocket) {
                 message = socket.recv() => match message {
                     Some(Ok(Message::Text(text))) => {
                         if let Some(command) = Command::parse(&text) {
-                            let _ = shared.app.emit_to(MAIN_LABEL, REMOTE_COMMAND_EVENT, &command);
+                            // Un músico solo cambia la mezcla: lo que ve la congregación lo lleva la consola (D-032).
+                            let musician = me.as_deref().is_some_and(|d| shared.chat.is_musician(d));
+                            if !musician || command.is_mix() {
+                                let _ = shared.app.emit_to(MAIN_LABEL, REMOTE_COMMAND_EVENT, &command);
+                            }
                         } else if let Some(message) = PhoneMessage::parse(&text) {
                             if let PhoneMessage::Hello { device, name } = &message {
                                 let at = chat::now();
@@ -187,7 +191,9 @@ async fn client(shared: Shared, mut socket: WebSocket) {
                             } else if let Some(device) = &me {
                                 on_phone_message(&shared, device, message);
                             }
-                        } else if let Some(op) = Op::parse(&text) {
+                        } else if let Some(op) = Op::parse(&text)
+                            && !me.as_deref().is_some_and(|d| shared.chat.is_musician(d))
+                        {
                             shared.board.apply(&shared.app, op);
                         }
                     }
@@ -218,6 +224,9 @@ fn on_phone_message(shared: &Shared, device: &str, message: PhoneMessage) {
         }
         PhoneMessage::Say { text } => {
             shared.chat.update(app, |c| c.say(device, &text, at), |changed| *changed);
+        }
+        PhoneMessage::Play { instrument } => {
+            shared.chat.update(app, |c| c.play(device, instrument, at), |changed| *changed);
         }
     }
 }

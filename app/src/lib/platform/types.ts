@@ -726,6 +726,10 @@ export interface Platform {
   remoteChatClose(id: string): Promise<boolean>;
   /** Las frases que el teléfono ofrece para mandar a la consola. */
   remoteChatPhrases(phrases: string[]): Promise<void>;
+  /** Dar (o no) a quien lo pidió un instrumento que ya tenía otro (remoto del músico, D-032). */
+  remoteBandDecide(id: string, grant: boolean): Promise<boolean>;
+  /** Dejar libre el instrumento de un músico. */
+  remoteBandRelease(device: string): Promise<boolean>;
   /** Notificación del sistema; sin `always`, solo si la consola no está al frente. Devuelve si se mostró. */
   remoteNotify(title: string, body: string, always: boolean): Promise<boolean>;
   onRemoteChat(handler: (chat: ConsoleChat) => void): Promise<() => void>;

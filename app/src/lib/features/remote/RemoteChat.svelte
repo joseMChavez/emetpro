@@ -103,7 +103,8 @@
     toastTimer = setTimeout(() => (toast = null), TOAST_MS);
   }
 
-  function askName() {
+  /** Pedir el nombre (lo usa también el remoto del músico: hace falta para tocar). */
+  export function askName() {
     draftName = name;
     naming = true;
   }

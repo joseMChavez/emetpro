@@ -159,6 +159,18 @@ pub fn remote_chat_close(app: AppHandle, state: State<'_, RemoteState>, id: Stri
     state.chat.update(&app, |c| c.close(&id), |closed| *closed)
 }
 
+/// Dar (o no) a quien lo pidió un instrumento que ya tenía otro (D-032).
+#[tauri::command]
+pub fn remote_band_decide(app: AppHandle, state: State<'_, RemoteState>, id: String, grant: bool) -> bool {
+    state.chat.update(&app, |c| c.decide(&id, grant), |changed| *changed)
+}
+
+/// Dejar libre el instrumento de un músico (se fue, o ya no toca).
+#[tauri::command]
+pub fn remote_band_release(app: AppHandle, state: State<'_, RemoteState>, device: String) -> bool {
+    state.chat.update(&app, |c| c.release(&device), |changed| *changed)
+}
+
 /// Las frases que el teléfono ofrece para mandar a la consola.
 #[tauri::command]
 pub fn remote_chat_phrases(app: AppHandle, state: State<'_, RemoteState>, phrases: Vec<String>) {

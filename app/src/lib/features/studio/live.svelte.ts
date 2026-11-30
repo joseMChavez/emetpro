@@ -2,9 +2,9 @@
 // Modo híbrido: mientras suena, la diapositiva sale del tiempo de la pista. Si el operador elige otra, la pista salta
 // a su comienzo y sigue sonando o en pausa como estaba (seek-preserve), y el avance automático sigue desde ahí.
 // En directo no hay pista: la consola avanza como con cualquier letra.
-import { platform, type Level, type MediaSong, type Mix, type OutputContent, type StemPart } from "$lib/platform";
+import { platform, type Level, type MediaSong, type Mix, type OutputContent, type SongSection, type StemPart } from "$lib/platform";
 import { player } from "./player.svelte";
-import { isSilent, sameMix, songMix, voiceToggled, withLevel } from "./mix";
+import { isSilent, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
 import { mixPath } from "./mixer";
 import { expand, trackPath, type Expanded } from "./song";
 import { activeWord, nextStart, slideRanges, slideStarts, step, type Range } from "./timeline";
@@ -164,9 +164,28 @@ let mixTurn = 0;
  * canción. Devuelve false si no se pudo (sigue la que sonaba).
  */
 export async function setLevel(part: StemPart, level: Level): Promise<boolean> {
+  return applyMix(withLevel(onScreen.mix, part, level));
+}
+
+/** Lo que la banda en vivo quita de la pista (remoto del músico, D-032). Vale para todas las canciones. */
+let band: Mix = {};
+
+/**
+ * Cambió la banda (entró o se fue un músico): las canciones que lleguen ya vienen con su parte quitada o suave, y
+ * la que suena cambia en el momento, dejando lo que el operador ya había tocado.
+ */
+export function setBand(next: Mix) {
+  if (sameMix(next, band)) return;
+  const before = band;
+  band = next;
+  const song = onScreen.song;
+  if (song && canMix()) applyMix(rebanded(onScreen.mix, songMix(song), before, next));
+}
+
+/** Pasa a la mezcla `next` en el mismo punto. Devuelve false si no se pudo (sigue la que sonaba). */
+async function applyMix(next: Mix): Promise<boolean> {
   const song = onScreen.song;
   if (!hasTrack(song) || !canMix()) return false;
-  const next = withLevel(onScreen.mix, part, level);
   if (sameMix(next, onScreen.mix) || isSilent(next)) return false;
   const turn = ++mixTurn;
   const before = onScreen.mix;
@@ -246,7 +265,9 @@ export function follow(content: OutputContent) {
   pending = false;
   onScreen.loop = false;
   // Con partes, la mezcla guardada; sin partes, con o sin voz como se guardó.
-  onScreen.mix = songMix(song);
+  const saved = songMix(song);
+  // Lo que toca la banda en vivo se quita también de esta canción (si así no quedara en silencio).
+  onScreen.mix = saved && !isSilent(withBand(saved, band)) ? withBand(saved, band) : saved;
   onScreen.voiceless = !song.stems && !!song.voiceless && !!song.instrumental;
   onScreen.voicelessMissing = false;
   onScreen.mixMissing = false;
@@ -317,6 +338,13 @@ export function goTo(content: OutputContent, n: number): boolean {
     hold = { until: nextStart(starts, player.now()) };
   }
   return true;
+}
+
+/** La sección que viene después de la que está en pantalla (para el remoto del músico); null si es la última. */
+export function nextSection(): SongSection | null {
+  const here = expanded[onScreen.index]?.entryIndex;
+  if (here === undefined) return null;
+  return expanded.find((e) => e.entryIndex > here)?.section ?? null;
 }
 
 /** Primera y última diapositiva desplegada de la aparición de la diapositiva i. */

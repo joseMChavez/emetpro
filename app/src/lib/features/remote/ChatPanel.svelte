@@ -3,7 +3,7 @@
   // momento con sus respuestas, y cómo va cada uno (visto, respondido, sin entregar).
   import { onMount } from "svelte";
   import { t } from "$lib/i18n/index.svelte";
-  import { ago, answerText, chat, closeNote, notePresets, people, personName, sendNote, yesNo } from "./chat.svelte";
+  import { ago, answerText, chat, closeNote, notePresets, people, personName, releaseMusician, sendNote, yesNo } from "./chat.svelte";
   import { MAX_NOTE, MAX_REPLIES, MAX_REPLY, type ChatNote } from "./protocol";
 
   let { onclose, onsettings }: { onclose: () => void; onsettings: () => void } = $props();
@@ -20,6 +20,7 @@
   let panel = $state<HTMLElement>();
 
   let list = $derived(people());
+  let musicians = $derived(list.filter((p) => p.instrument));
   let target = $derived(to === null ? null : (list.find((p) => p.device === to) ?? null));
   let customReplies = $derived(
     options
@@ -96,10 +97,22 @@
       <button class="chip" role="radio" aria-checked={to === null} onclick={() => (to = null)}>{t("chat.everyone")}</button>
       {#each list as person (person.device)}
         <button class="chip" role="radio" aria-checked={to === person.device} onclick={() => (to = person.device)} title={person.online ? t("chat.online") : t("chat.offlineSince", { ago: ago(person.since, now) })}>
-          <span class="dot" class:on={person.online > 0} aria-hidden="true"></span>{person.name}
+          <span class="dot" class:on={person.online > 0} aria-hidden="true"></span>{person.name}{#if person.instrument}<span class="muted"> · {t(`band.instrument.${person.instrument}`)}</span>{/if}
         </button>
       {/each}
     </div>
+    {#if musicians.length > 0}
+      <!-- La banda (remoto del músico): su parte está quitada o suave en la pista hasta que se libera. -->
+      <div class="band" aria-label={t("band.title")}>
+        <span class="muted small">{t("band.title")}</span>
+        {#each musicians as person (person.device)}
+          <span class="member">
+            <span class="dot" class:on={person.online > 0} aria-hidden="true"></span>{person.name} · {t(`band.instrument.${person.instrument!}`)}
+            <button class="btn ghost small" onclick={() => releaseMusician(person.device)} title={t("band.releaseHint")}>{t("band.release")}</button>
+          </span>
+        {/each}
+      </div>
+    {/if}
     {#if target && !target.online}
       <p class="hint small">{t("chat.willDeliver", { name: target.name })}</p>
     {/if}
@@ -170,6 +183,8 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .dot.on { background: var(--ok); }
   .hint { color: var(--muted); }
+  .band { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .member { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   .presets { display: flex; flex-direction: column; gap: 6px; }
   .preset { display: flex; justify-content: space-between; gap: 10px; text-align: left; }
   .compose { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }

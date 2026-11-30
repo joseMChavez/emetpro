@@ -23,7 +23,8 @@
   import { rememberLive, resume } from "$lib/features/output/history.svelte";
   import type { RemoteCommand } from "$lib/features/remote/protocol";
   import ChatPanel from "$lib/features/remote/ChatPanel.svelte";
-  import { acknowledge, answerText, closeNote, incoming, personName, phrases as chatPhrases, watchChat } from "$lib/features/remote/chat.svelte";
+  import { acknowledge, answerText, bandInstruments, chat as chatState, closeNote, decideClaim, gone, incoming, keepWaiting, personName, phrases as chatPhrases, releaseMusician, watchChat } from "$lib/features/remote/chat.svelte";
+  import { bandMix } from "$lib/features/studio/mix";
   import { layerKey } from "$lib/features/remote/board";
   import { sheetNumber, strokesOf, watchBoard } from "$lib/features/remote/board.svelte";
   import { openPlan } from "$lib/features/plans/plans.svelte";
@@ -34,7 +35,7 @@
   import { screenKey } from "$lib/features/output/history.svelte";
   import StudioTransport from "$lib/features/studio/StudioTransport.svelte";
   import BehindTrack from "$lib/features/studio/BehindTrack.svelte";
-  import { armAutoplay, finishSong, goTo as studioGoTo, keepInBackground, sectionTarget, setLevel, setVoiceless, toggleLoop, wordOnScreen } from "$lib/features/studio/live.svelte";
+  import { armAutoplay, finishSong, goTo as studioGoTo, keepInBackground, sectionTarget, setBand, setLevel, setVoiceless, toggleLoop, wordOnScreen } from "$lib/features/studio/live.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 
   const MONITOR_POLL_MS = 2000;
@@ -458,6 +459,12 @@
     platform.remotePublish(status).catch(() => {});
   });
 
+  // Lo que toca la banda en vivo se quita (o suaviza) de la pista en todas las canciones (D-032).
+  $effect(() => {
+    const band = bandMix(bandInstruments());
+    untrack(() => setBand(band));
+  });
+
   // Las frases que el teléfono ofrece para mandar a la consola, en el idioma de la consola.
   $effect(() => {
     const list = chatPhrases();
@@ -606,8 +613,23 @@
     </div>
   </header>
 
-  {#if outputMonitorLost || error || storage.error || storage.problem || chatIncoming.length > 0}
+  {#if outputMonitorLost || error || storage.error || storage.problem || chatIncoming.length > 0 || chatState.claims.length > 0 || gone().length > 0}
     <div class="alerts">
+      <!-- Remoto del músico: quien pide un instrumento que ya tiene otro, y quien se fue con su parte quitada. -->
+      {#each chatState.claims as claim (claim.id)}
+        <p class="alert chat-alert" role="alert">
+          <span>{t("band.claim", { name: personName(claim.device), instrument: t(`band.instrument.${claim.instrument}`), holder: personName(claim.holder) })}</span>
+          <button class="btn" onclick={() => decideClaim(claim.id, true)}>{t("band.grant", { name: personName(claim.device) })}</button>
+          <button class="btn ghost" onclick={() => decideClaim(claim.id, false)}>{t("band.keep", { name: personName(claim.holder) })}</button>
+        </p>
+      {/each}
+      {#each gone() as person (person.device)}
+        <p class="alert chat-alert" role="alert">
+          <span>{t("band.gone", { name: person.name, instrument: t(`band.instrument.${person.instrument!}`) })}</span>
+          <button class="btn" onclick={() => releaseMusician(person.device)}>{t("band.restore")}</button>
+          <button class="btn ghost" onclick={() => keepWaiting(person.device)}>{t("band.wait")}</button>
+        </p>
+      {/each}
       <!-- Lo que llega de los teléfonos: frases para la consola y respuestas a sus mensajes. -->
       {#each chatIncoming as note (note.id)}
         <p class="alert chat-alert" role="alert">

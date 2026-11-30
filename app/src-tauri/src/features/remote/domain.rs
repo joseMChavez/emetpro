@@ -74,6 +74,11 @@ const MAX_TEXT: usize = 512;
 
 impl Command {
     /// None si no es una orden conocida o trae números imposibles.
+    /// Cambia solo cómo suena la pista: lo único que puede mandar el remoto del músico.
+    pub fn is_mix(&self) -> bool {
+        matches!(self, Command::TrackMix { .. } | Command::TrackVoice { .. })
+    }
+
     pub fn parse(text: &str) -> Option<Command> {
         let command: Command = serde_json::from_str(text).ok()?;
         command.is_valid().then_some(command)

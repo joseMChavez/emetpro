@@ -117,6 +117,8 @@ export interface RemoteStudio {
   mix?: Mix | null;
   /** Preparando la mezcla pedida. */
   mixing?: boolean;
+  /** La sección que viene después de la que está en pantalla (para el músico); null si es la última. */
+  next?: string | null;
   sections: { id: string; name: string; current: boolean }[];
   /**
    * Se puso otra cosa en pantalla y la canción sigue sonando: su título. `asking`: todavía no se eligió entre
@@ -183,7 +185,17 @@ export interface PhoneChat {
   mine: { id: string; text: string; at: number; read: boolean }[];
   /** Las frases que ofrece para mandar a la consola. */
   phrases: string[];
+  /** Remoto del músico (D-032): lo que toca, el que pidió (si lo tiene otro) y quién tiene los únicos. */
+  instrument?: Instrument | null;
+  claim?: Instrument | null;
+  taken?: { instrument: Instrument; name: string }[];
 }
+
+/** Lo que toca un músico. Como `chat::Instrument` del backend. */
+export type Instrument = "drums" | "bass" | "piano" | "keys" | "acousticGuitar" | "electricGuitar" | "vocals" | "winds" | "other";
+export const INSTRUMENTS: Instrument[] = ["vocals", "piano", "keys", "acousticGuitar", "electricGuitar", "bass", "drums", "winds", "other"];
+/** Solo uno a la vez (si otro lo pide, decide la consola). */
+export const UNIQUE_INSTRUMENTS: Instrument[] = ["drums", "bass", "piano"];
 
 /** Lo que dice el teléfono sobre los mensajes. Deben coincidir con `chat::PhoneMessage` del backend. */
 export type PhoneMessage =
@@ -191,7 +203,9 @@ export type PhoneMessage =
   | { type: "seen"; id: string }
   /** null = «Entendido» de un aviso sin respuestas. */
   | { type: "reply"; id: string; reply: number | null }
-  | { type: "say"; text: string };
+  | { type: "say"; text: string }
+  /** Entra como músico con ese instrumento; null = deja de serlo. */
+  | { type: "play"; instrument: Instrument | null };
 
 /** Mensaje del servidor al teléfono. `status` es null hasta que la consola publica por primera vez.
  *  Los de la pizarra (board.ts) y los mensajes con la consola llegan por el mismo WebSocket. */
@@ -205,6 +219,17 @@ export interface ChatPerson {
   online: number;
   /** Cuándo se conectó o desconectó por última vez (ms). */
   since: number;
+  /** Lo que toca, si entró como músico. */
+  instrument?: Instrument | null;
+}
+
+/** Alguien pidió un instrumento que ya tiene otro. */
+export interface ChatClaim {
+  id: string;
+  device: string;
+  instrument: Instrument;
+  holder: string;
+  at: number;
 }
 
 /** Un mensaje: de la consola (`from` null) a un teléfono o a todos (`to` null), o de un teléfono a la consola. */
@@ -224,6 +249,7 @@ export interface ChatNote {
 export interface ConsoleChat {
   people: ChatPerson[];
   notes: ChatNote[];
+  claims?: ChatClaim[];
 }
 
 /** Hasta cuántas respuestas puede ofrecer un mensaje, y de qué largo (como en chat.rs). */
