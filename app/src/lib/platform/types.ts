@@ -565,6 +565,9 @@ export interface RemoteInfo {
   url: string | null;
   /** El QR de `url` como SVG. */
   qr: string | null;
+  /** La dirección y el QR de la banda: solo la mezcla y el instrumento (D-032). */
+  bandUrl: string | null;
+  bandQr: string | null;
   /** false si no hay red: el teléfono no podrá llegar. */
   onNetwork: boolean;
   clients: number;
@@ -705,8 +708,10 @@ export interface Platform {
   remoteInfo(): Promise<RemoteInfo>;
   remoteStart(): Promise<RemoteInfo>;
   remoteStop(): Promise<RemoteInfo>;
-  /** Clave nueva: se desconectan los teléfonos y hay que volver a escanear el QR. */
+  /** Claves nuevas (operador y banda): se desconectan todos los teléfonos y hay que volver a escanear los QR. */
   remoteResetKey(): Promise<RemoteInfo>;
+  /** Clave nueva solo para la banda: el operador sigue conectado. */
+  remoteResetBandKey(): Promise<RemoteInfo>;
   /** Lo que verán los teléfonos (features/remote/protocol.ts). */
   remotePublish(status: unknown): Promise<void>;
   /** Otro PDF en pantalla, de `total` páginas: se olvidan las miniaturas del anterior. */

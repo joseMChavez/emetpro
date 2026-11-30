@@ -328,11 +328,6 @@ impl Chat {
         }
     }
 
-    /// Entró como músico: su teléfono solo cambia la mezcla, no lo que ve la congregación.
-    pub fn is_musician(&self, device: &str) -> bool {
-        self.people.iter().any(|p| p.device == device && p.instrument.is_some())
-    }
-
     pub fn set_phrases(&mut self, phrases: &[String]) -> bool {
         let phrases: Vec<String> = phrases.iter().filter_map(|p| clean(p, MAX_TEXT)).take(MAX_PHRASES).collect();
         if phrases == self.phrases {

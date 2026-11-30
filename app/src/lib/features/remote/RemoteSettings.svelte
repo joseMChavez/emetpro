@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Sección «Control remoto» de Ajustes: encenderlo, el QR para el teléfono y desconectar a todos.
+  // Sección «Control remoto» de Ajustes: encenderlo, los dos QR (operador y banda, D-032) y desconectar a todos.
   import { t } from "$lib/i18n/index.svelte";
   import { setSetting, settings } from "$lib/core/settings.svelte";
-  import { remote, resetRemoteKey } from "./console.svelte";
+  import { remote, resetBandKey, resetRemoteKey } from "./console.svelte";
   import { notePresets, phrases, yesNo, type NotePreset } from "./chat.svelte";
   import { MAX_NOTE, MAX_REPLIES } from "./protocol";
 
@@ -59,10 +59,18 @@
   const DONE_MS = 4000;
   let resetDone = $state(false);
 
+  let bandDone = $state(false);
+
   async function reset() {
     await resetRemoteKey();
     resetDone = true;
     setTimeout(() => (resetDone = false), DONE_MS);
+  }
+
+  async function resetBand() {
+    await resetBandKey();
+    bandDone = true;
+    setTimeout(() => (bandDone = false), DONE_MS);
   }
 </script>
 
@@ -83,11 +91,28 @@
         <div class="qr" aria-hidden="true">{@html remote.info.qr}</div>
       {/if}
       <div class="stack">
+        <h3>{t("remote.operatorTitle")}</h3>
         <p>{t("remote.scan")}</p>
         <code>{remote.info.url}</code>
         {#if !remote.info.onNetwork}<p class="warn">{t("remote.noNetwork")}</p>{/if}
         <p class="label">{t("remote.clients", { n: remote.info.clients })}</p>
         <p class="muted small">{t("remote.firewall")}</p>
+      </div>
+    </div>
+    <!-- La banda tiene su propio QR: con él solo se cambia la mezcla y se dice qué se toca. Si su foto circula, no
+         sirve para cambiar lo que ve la congregación, y se cambia sin desconectar al operador. -->
+    <div class="pair band">
+      {#if remote.info.bandQr}
+        <div class="qr" aria-hidden="true">{@html remote.info.bandQr}</div>
+      {/if}
+      <div class="stack">
+        <h3>{t("remote.bandTitle")}</h3>
+        <p>{t("remote.bandScan")}</p>
+        <code>{remote.info.bandUrl}</code>
+        <div class="band-foot">
+          <button class="btn" onclick={resetBand}>{t("remote.resetBandKey")}</button>
+          {#if bandDone}<span class="ok small">{t("remote.resetBandDone")}</span>{/if}
+        </div>
       </div>
     </div>
     <div class="presets">
@@ -161,6 +186,9 @@
   .qr :global(svg) { display: block; width: 100%; height: auto; }
   .stack { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 8px; }
   .label { font-weight: 600; }
+  .stack h3 { font-size: 14px; margin: 0; }
+  .band { border-top: 1px solid var(--border); padding-top: 12px; }
+  .band-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
   code { font-size: 12.5px; overflow-wrap: anywhere; }
   .warn { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); }
   .foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }

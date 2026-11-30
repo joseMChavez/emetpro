@@ -56,6 +56,15 @@ export async function resetRemoteKey() {
   }
 }
 
+/** Solo el código de la banda: el operador sigue conectado. */
+export async function resetBandKey() {
+  try {
+    remote.info = await platform.remoteResetBandKey();
+  } catch (e) {
+    remote.error = toMessage(e);
+  }
+}
+
 /** Mantiene al día cuántos teléfonos hay conectados. */
 export function watchRemoteClients(): () => void {
   const unlisten = platform.onRemoteClients((count) => {

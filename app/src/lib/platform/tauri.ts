@@ -97,6 +97,7 @@ export const tauriPlatform: Platform = {
   remoteStart: () => invoke("plugin:remote|remote_start"),
   remoteStop: () => invoke("plugin:remote|remote_stop"),
   remoteResetKey: () => invoke("plugin:remote|remote_reset_key"),
+  remoteResetBandKey: () => invoke("plugin:remote|remote_reset_band_key"),
   remotePublish: (status) => invoke("plugin:remote|remote_publish", { status }),
   remoteThumbsStart: (doc, total) => invoke("plugin:remote|remote_thumbs_start", { doc, total }),
   // Los bytes van tal cual (sin JSON); el documento y la página, en cabeceras.

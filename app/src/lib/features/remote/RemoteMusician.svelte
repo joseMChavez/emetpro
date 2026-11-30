@@ -1,8 +1,8 @@
 <script lang="ts">
   // Remoto del músico (D-032): el músico dice qué toca (su parte se quita o suaviza de la pista en la consola) y ve
-  // en grande la sección que suena y la que sigue, la letra y la mezcla. No cambia lo que ve la congregación: el
-  // servidor ignora sus otras órdenes para que un toque sin querer no cambie la pantalla. No es un control de acceso:
-  // quien tiene la clave puede usar el remoto completo.
+  // en grande la sección que suena y la que sigue, la letra y la mezcla. Es lo que se abre con el QR de la banda:
+  // con esa clave el servidor solo acepta la mezcla, el instrumento y los mensajes, nunca cambiar lo que ve la
+  // congregación.
   import { t } from "$lib/i18n/index.svelte";
   import { INSTRUMENTS, UNIQUE_INSTRUMENTS, type Instrument, type PhoneChat, type PhoneMessage, type RemoteCommand, type RemoteStatus } from "./protocol";
   import PhoneMixer from "./PhoneMixer.svelte";
@@ -16,7 +16,6 @@
     link,
     send,
     command,
-    onleave,
     onname,
   }: {
     status: RemoteStatus | null;
@@ -26,7 +25,6 @@
     link: number;
     send: (message: PhoneMessage) => void;
     command: (c: RemoteCommand) => void;
-    onleave: () => void;
     /** Pedir el nombre (hace falta para tocar). */
     onname: () => void;
   } = $props();
@@ -97,10 +95,11 @@
     if (!current) picking = true;
   }
 
+  /** Deja de tocar: su parte vuelve a la pista. Sigue viendo la canción y puede elegir otro instrumento. */
   function leave() {
     store(null);
     send({ type: "play", instrument: null });
-    onleave();
+    picking = false;
   }
 
   function takenBy(instrument: Instrument): string | null {
@@ -151,7 +150,7 @@
     {/if}
     <span class="grow"></span>
     <button class="btn ghost" onclick={() => (picking = true)} disabled={!online}>{t("musician.change")}</button>
-    <button class="btn ghost" onclick={leave}>{t("musician.leave")}</button>
+    {#if instrument}<button class="btn ghost" onclick={leave} disabled={!online}>{t("musician.leave")}</button>{/if}
   </div>
   {#if chat?.claim}
     <p class="notice" role="status">
@@ -222,11 +221,7 @@
         {/each}
       </div>
       <div class="actions">
-        {#if instrument || chat?.claim}
-          <button class="btn" onclick={() => (picking = false)}>{t("studio.cancel")}</button>
-        {:else}
-          <button class="btn" onclick={leave}>{t("musician.leave")}</button>
-        {/if}
+        <button class="btn" onclick={() => (picking = false)}>{t("studio.cancel")}</button>
       </div>
     </div>
   </div>

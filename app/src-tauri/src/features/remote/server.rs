@@ -1,15 +1,18 @@
 // El servidor del control remoto: sirve la página del teléfono, una API mínima y un WebSocket.
 //
-//   GET /remote?key=…    la página (la misma interfaz de EmetPro, ruta /remote)
+//   GET /remote?key=…    la página (la misma interfaz de EmetPro, ruta /remote); con ?band=… la de la banda
 //   GET /_app/…          sus archivos
 //   GET /api/chapter     versículos de un capítulo, para elegir en el teléfono
 //   GET /api/thumb       miniatura de una página del PDF en pantalla (thumbs.rs)
+//   GET /api/check       si la clave vale (para que el teléfono distinga «código viejo» de «sin red»)
 //   GET /remote.webmanifest?key=…   para instalarla como app (PWA); con una clave válida, la app abre ya vinculada
 //   GET /ws?key=…        WebSocket: el teléfono manda órdenes (domain::Command) y recibe lo que hay en pantalla;
 //                        también dibuja en la pizarra (board::Op) y recibe lo que dibujan los demás,
 //                        y se cruza mensajes con la consola (chat.rs)
 //
 // Todo lo que no es la página pide la clave. Las órdenes no se aplican aquí: se pasan a la consola.
+// Hay dos claves (domain::Role): la del operador vale para todo; la de la banda (?band=…, en el WebSocket y en
+// /api/check) solo para cambiar la mezcla, decir qué toca y los mensajes. Lo demás de un teléfono de la banda se ignora.
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,7 +32,7 @@ use tokio::sync::watch;
 
 use super::board::Op;
 use super::chat::{self, PhoneMessage};
-use super::domain::{same_key, Command, PORTS};
+use super::domain::{same_key, Command, Role, PORTS};
 use super::thumbs::{Lookup, Thumbs};
 use super::{BoardHub, ChatHub};
 use crate::core::events::{MAIN_LABEL, REMOTE_CLIENTS_EVENT, REMOTE_COMMAND_EVENT};
@@ -39,8 +42,10 @@ use crate::features::bible;
 #[derive(Clone)]
 pub struct Shared {
     pub app: AppHandle,
-    /// La clave vigente: al cambiarla, los teléfonos conectados con la anterior se desconectan.
+    /// La clave vigente del operador: al cambiarla, los teléfonos conectados con la anterior se desconectan.
     pub key: watch::Receiver<String>,
+    /// La de la banda, igual.
+    pub band_key: watch::Receiver<String>,
     /// Lo último que publicó la consola (JSON), tal cual se manda al teléfono.
     pub status: watch::Receiver<String>,
     /// Se cierra (o cambia) al apagar el control remoto.
@@ -53,8 +58,27 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Solo la clave del operador (la Biblia y las miniaturas son de su remoto).
     fn allows(&self, key: Option<&str>) -> bool {
         key.is_some_and(|k| same_key(k, &self.key.borrow()))
+    }
+
+    /// Con qué clave viene una petición; None si ninguna vale.
+    fn role(&self, query: &KeyQuery) -> Option<Role> {
+        if self.allows(query.key.as_deref()) {
+            Some(Role::Operator)
+        } else if query.band.as_deref().is_some_and(|k| same_key(k, &self.band_key.borrow())) {
+            Some(Role::Band)
+        } else {
+            None
+        }
+    }
+
+    fn key_of(&self, role: Role) -> watch::Receiver<String> {
+        match role {
+            Role::Operator => self.key.clone(),
+            Role::Band => self.band_key.clone(),
+        }
     }
 
     fn connected(&self, change: isize) {
@@ -80,6 +104,7 @@ pub async fn start(shared: Shared) -> std::io::Result<u16> {
                     .route("/ws", get(socket))
                     .route("/api/chapter", get(chapter))
                     .route("/api/thumb", get(thumb))
+                    .route("/api/check", get(check))
                     .route("/remote.webmanifest", get(manifest))
                     .fallback(get(asset))
                     .with_state(shared);
@@ -114,18 +139,23 @@ pub fn lan_ip() -> IpAddr {
 #[derive(Deserialize)]
 struct KeyQuery {
     key: Option<String>,
+    band: Option<String>,
 }
 
 async fn socket(State(shared): State<Shared>, Query(query): Query<KeyQuery>, upgrade: WebSocketUpgrade) -> Response {
-    if !shared.allows(query.key.as_deref()) {
+    let Some(role) = shared.role(&query) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
-    upgrade.on_upgrade(move |socket| client(shared, socket))
+    };
+    upgrade.on_upgrade(move |socket| client(shared, socket, role))
 }
 
-async fn client(shared: Shared, mut socket: WebSocket) {
+async fn check(State(shared): State<Shared>, Query(query): Query<KeyQuery>) -> StatusCode {
+    if shared.role(&query).is_some() { StatusCode::NO_CONTENT } else { StatusCode::UNAUTHORIZED }
+}
+
+async fn client(shared: Shared, mut socket: WebSocket, role: Role) {
     let mut status = shared.status.clone();
-    let mut key = shared.key.clone();
+    let mut key = shared.key_of(role);
     let mut stop = shared.stop.clone();
     // Antes de mandar la pizarra entera: así no se pierde nada de lo que se dibuje entretanto.
     let mut board = shared.board.subscribe();
@@ -174,9 +204,8 @@ async fn client(shared: Shared, mut socket: WebSocket) {
                 message = socket.recv() => match message {
                     Some(Ok(Message::Text(text))) => {
                         if let Some(command) = Command::parse(&text) {
-                            // Un músico solo cambia la mezcla: lo que ve la congregación lo lleva la consola (D-032).
-                            let musician = me.as_deref().is_some_and(|d| shared.chat.is_musician(d));
-                            if !musician || command.is_mix() {
+                            // La banda solo cambia la mezcla: lo que ve la congregación lo lleva el operador (D-032).
+                            if role.allows(&command) {
                                 let _ = shared.app.emit_to(MAIN_LABEL, REMOTE_COMMAND_EVENT, &command);
                             }
                         } else if let Some(message) = PhoneMessage::parse(&text) {
@@ -189,10 +218,10 @@ async fn client(shared: Shared, mut socket: WebSocket) {
                                     notes.mark_changed();
                                 }
                             } else if let Some(device) = &me {
-                                on_phone_message(&shared, device, message);
+                                on_phone_message(&shared, device, role, message);
                             }
                         } else if let Some(op) = Op::parse(&text)
-                            && !me.as_deref().is_some_and(|d| shared.chat.is_musician(d))
+                            && role == Role::Operator
                         {
                             shared.board.apply(&shared.app, op);
                         }
@@ -211,7 +240,7 @@ async fn client(shared: Shared, mut socket: WebSocket) {
 }
 
 /// Lo que dice sobre los mensajes un teléfono que ya se presentó (`device`).
-fn on_phone_message(shared: &Shared, device: &str, message: PhoneMessage) {
+fn on_phone_message(shared: &Shared, device: &str, role: Role, message: PhoneMessage) {
     let at = chat::now();
     let app = &shared.app;
     match message {
@@ -225,18 +254,21 @@ fn on_phone_message(shared: &Shared, device: &str, message: PhoneMessage) {
         PhoneMessage::Say { text } => {
             shared.chat.update(app, |c| c.say(device, &text, at), |changed| *changed);
         }
-        PhoneMessage::Play { instrument } => {
+        // Solo con el QR de la banda se toca: así el remoto del operador nunca quita partes de la pista.
+        PhoneMessage::Play { instrument } if role == Role::Band => {
             shared.chat.update(app, |c| c.play(device, instrument, at), |changed| *changed);
         }
+        PhoneMessage::Play { .. } => {}
     }
 }
 
 /// El manifiesto de la app instalada. Lleva la clave en `start_url` solo si es la vigente: el teléfono guarda
 /// lo instalado aparte del navegador y, sin ella, la app abriría sin vincular.
 async fn manifest(State(shared): State<Shared>, Query(query): Query<KeyQuery>) -> Response {
-    let start = match query.key.as_deref() {
-        Some(key) if shared.allows(Some(key)) => format!("/remote?key={key}"),
-        _ => "/remote".to_string(),
+    let start = match shared.role(&query) {
+        Some(Role::Operator) => format!("/remote?key={}", query.key.unwrap_or_default()),
+        Some(Role::Band) => format!("/remote?band={}", query.band.unwrap_or_default()),
+        None => "/remote".to_string(),
     };
     let body = super::domain::manifest(&start);
     ([(header::CONTENT_TYPE, "application/manifest+json"), (header::CACHE_CONTROL, "no-cache")], body).into_response()

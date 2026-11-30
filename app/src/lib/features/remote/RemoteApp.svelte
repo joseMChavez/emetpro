@@ -18,6 +18,9 @@
   import { applyMessage, applyOp, emptyBoard, type Board, type BoardOp } from "./board";
 
   const KEY_STORAGE = "emetpro-remote-key";
+  /** La clave del QR de la banda (D-032), y con cuál se entró la última vez. */
+  const BAND_STORAGE = "emetpro-remote-band";
+  const ROLE_STORAGE = "emetpro-remote-role";
   /** Donde la guardaba la app cuando se llamaba Selah: así un teléfono ya emparejado no tiene que volver a escanear. */
   const LEGACY_KEY_STORAGE = "selah-remote-key";
   const RETRY_MS = [1000, 2000, 3000, 5000];
@@ -33,55 +36,18 @@
     | { kind: "chapters"; book: number }
     | { kind: "verses"; bible: string; book: number; chapter: number; verses: Verse[] };
 
-  const key = readKey();
+  type Access = { role: "operator" | "band"; key: string };
+  const access = readAccess();
+  const key = access?.key ?? null;
+  /** El parámetro con que va la clave: el servidor da permisos según con cuál se entra. */
+  const keyParam = access?.role === "band" ? "band" : "key";
   let connection = $state<Connection>(key ? "connecting" : "noKey");
   let status = $state<RemoteStatus | null>(null);
   /** Mensajes con la consola (RemoteChat.svelte). */
   let chat = $state<PhoneChat | null>(null);
   let chatBox = $state<ReturnType<typeof RemoteChat>>();
-  const MUSICIAN_STORAGE = "emetpro-remote-musician";
-  /** Remoto del músico (D-032): este teléfono es de un músico. Se recuerda en el teléfono. */
-  let musician = $state(readMusician());
-
-  function readMusician(): boolean {
-    try {
-      return localStorage.getItem(MUSICIAN_STORAGE) === "1";
-    } catch {
-      return false;
-    }
-  }
-
-  const HINT_STORAGE = "emetpro-remote-musician-hint";
-  /** La invitación a entrar como músico, hasta que se entra o se dice «No toco». */
-  let musicianHint = $state(readHint());
-
-  function readHint(): boolean {
-    try {
-      return localStorage.getItem(HINT_STORAGE) !== "no";
-    } catch {
-      return true;
-    }
-  }
-
-  function hideHint() {
-    musicianHint = false;
-    try {
-      localStorage.setItem(HINT_STORAGE, "no");
-    } catch {
-      // Sin almacenamiento: vale mientras la página siga abierta.
-    }
-  }
-
-  function setMusician(on: boolean) {
-    if (on) hideHint();
-    musician = on;
-    try {
-      if (on) localStorage.setItem(MUSICIAN_STORAGE, "1");
-      else localStorage.removeItem(MUSICIAN_STORAGE);
-    } catch {
-      // Sin almacenamiento: vale mientras la página siga abierta.
-    }
-  }
+  /** Remoto del músico (D-032): este teléfono entró con el QR de la banda. Lo decide la clave, no el teléfono. */
+  const musician = access?.role === "band";
   /** Sube cada vez que se abre la conexión: el teléfono vuelve a presentarse. */
   let link = $state(0);
   let step = $state<Step>({ kind: "books" });
@@ -132,12 +98,23 @@
   let oldTestament = $derived(bible?.books.filter((b) => b.number < FIRST_NEW_TESTAMENT_BOOK) ?? []);
   let newTestament = $derived(bible?.books.filter((b) => b.number >= FIRST_NEW_TESTAMENT_BOOK) ?? []);
 
-  /** La clave llega en el QR (?key=…) y se recuerda, para volver a abrir la página sin escanear. */
-  function readKey(): string | null {
-    const fromUrl = new URLSearchParams(location.search).get("key");
+  /** La clave llega en el QR (?key=… el del operador, ?band=… el de la banda) y se recuerda, para volver a abrir la
+   *  página sin escanear. Vale el último QR escaneado. */
+  function readAccess(): Access | null {
+    const params = new URLSearchParams(location.search);
+    const operatorKey = params.get("key");
+    const bandKey = params.get("band");
+    const fromUrl: Access | null = operatorKey ? { role: "operator", key: operatorKey } : bandKey ? { role: "band", key: bandKey } : null;
     try {
-      if (fromUrl) localStorage.setItem(KEY_STORAGE, fromUrl);
-      return fromUrl ?? localStorage.getItem(KEY_STORAGE) ?? localStorage.getItem(LEGACY_KEY_STORAGE);
+      if (fromUrl) {
+        localStorage.setItem(fromUrl.role === "band" ? BAND_STORAGE : KEY_STORAGE, fromUrl.key);
+        localStorage.setItem(ROLE_STORAGE, fromUrl.role);
+        return fromUrl;
+      }
+      const savedBand = localStorage.getItem(BAND_STORAGE);
+      if (localStorage.getItem(ROLE_STORAGE) === "band" && savedBand) return { role: "band", key: savedBand };
+      const saved = localStorage.getItem(KEY_STORAGE) ?? localStorage.getItem(LEGACY_KEY_STORAGE);
+      return saved ? { role: "operator", key: saved } : null;
     } catch {
       return fromUrl;
     }
@@ -165,7 +142,7 @@
     clearTimeout(retryTimer);
     socket?.close();
     let opened = false;
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?key=${encodeURIComponent(key)}`);
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${keyParam}=${encodeURIComponent(key)}`);
     socket = ws;
     if (connection !== "open") connection = "connecting";
     ws.onopen = () => {
@@ -205,7 +182,7 @@
 
   async function keyRejected(): Promise<boolean> {
     try {
-      const response = await fetch(`/api/chapter?key=${encodeURIComponent(key ?? "")}&bible=-&book=1&chapter=1`);
+      const response = await fetch(`/api/check?${keyParam}=${encodeURIComponent(key ?? "")}`);
       return response.status === 401;
     } catch {
       return false;
@@ -479,7 +456,7 @@
 <svelte:head>
   <title>EmetPro · {t("remote.title")}</title>
   <!-- Instalable en la pantalla de inicio. El manifiesto lleva la clave para que la app abra ya vinculada. -->
-  <link rel="manifest" href={`/remote.webmanifest${key ? `?key=${encodeURIComponent(key)}` : ""}`} />
+  <link rel="manifest" href={`/remote.webmanifest${key ? `?${keyParam}=${encodeURIComponent(key)}` : ""}`} />
   <link rel="apple-touch-icon" href="/remote/apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -497,12 +474,6 @@
         <span class="conn-label">{connection === "open" ? t("remote.connected") : connection === "connecting" ? t("remote.connecting") : ""}</span>
       </span>
       {#if connection !== "noKey" && connection !== "rejected"}
-        {#if !musician}
-          <button class="btn ghost icon musician-open" onclick={() => setMusician(true)} disabled={connection !== "open"} aria-label={t("musician.open")} title={t("musician.open")}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
-            <span class="wide-only">{t("musician.open")}</span>
-          </button>
-        {/if}
         <RemoteChat bind:this={chatBox} {chat} online={connection === "open"} {link} send={talk} />
       {/if}
       {#if canFullscreen}
@@ -519,19 +490,9 @@
     <p class="notice">{t(connection === "noKey" ? "remote.noKey" : "remote.rejected")}</p>
   {:else if musician}
     {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
-    <RemoteMusician {status} {chat} online={connection === "open"} {link} send={talk} {command} onleave={() => setMusician(false)} onname={() => chatBox?.askName()} />
+    <RemoteMusician {status} {chat} online={connection === "open"} {link} send={talk} {command} onname={() => chatBox?.askName()} />
   {:else}
     {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
-    {#if musicianHint}
-      <!-- El remoto del músico (D-032) no se adivina con una nota en la cabecera: se ofrece una vez, en grande. -->
-      <section class="card musician-hint">
-        <p><strong>🎵 {t("musician.hintTitle")}</strong> {t("musician.hintText")}</p>
-        <div class="hint-actions">
-          <button class="btn primary" onclick={() => setMusician(true)} disabled={connection !== "open"}>{t("musician.open")}</button>
-          <button class="btn ghost" onclick={hideHint}>{t("musician.notMe")}</button>
-        </div>
-      </section>
-    {/if}
 
     <section class="card live" aria-live="polite">
       <div class="live-head">
@@ -1095,21 +1056,9 @@
   .studio-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .studio-row.tone { align-items: center; }
   .studio-row.voice { align-items: center; }
-  .musician-open { gap: 6px; }
-  .musician-hint { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-color: var(--accent); }
-  .musician-hint p { margin: 0; line-height: 1.4; }
-  .hint-actions { display: flex; gap: 8px; }
-  .hint-actions .btn { flex: 1; }
-  .musician-open svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
   /* En un teléfono pequeño no cabe «Conectado»: queda el punto verde, que dice lo mismo. */
   @media (max-width: 400px) {
     .conn-label { display: none; }
-  }
-  /* En un teléfono no cabe el texto: solo la nota, como el botón de mensajes. */
-  .wide-only { display: none; }
-  @media (min-width: 520px) {
-    .musician-open { width: auto; padding: 0 12px; }
-    .wide-only { display: inline; font-size: 14px; }
   }
   .studio-row.voice .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .studio-row.tone .btn { min-width: 52px; font-size: 20px; font-weight: 700; }

@@ -118,9 +118,33 @@ pub fn same_key(given: &str, expected: &str) -> bool {
     given.len() == expected.len() && given.bytes().zip(expected.bytes()).fold(0, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// Con qué clave entró un teléfono (D-032). Hay dos QR: el del operador maneja todo; el de la banda solo cambia la
+/// mezcla y dice qué toca. Lo decide la clave, no lo que el teléfono diga de sí mismo: una foto del QR de la banda
+/// que llegue a quien no debe no sirve para cambiar lo que ve la congregación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Operator,
+    Band,
+}
+
+impl Role {
+    /// El parámetro de la dirección que lleva la clave.
+    pub fn param(self) -> &'static str {
+        match self {
+            Role::Operator => "key",
+            Role::Band => "band",
+        }
+    }
+
+    /// Si una orden del teléfono pasa a la consola.
+    pub fn allows(self, command: &Command) -> bool {
+        self == Role::Operator || command.is_mix()
+    }
+}
+
 /// Dirección que se abre en el teléfono (la del QR).
-pub fn url(host: &str, port: u16, key: &str) -> String {
-    format!("http://{host}:{port}/remote?key={key}")
+pub fn url(host: &str, port: u16, role: Role, key: &str) -> String {
+    format!("http://{host}:{port}/remote?{}={key}", role.param())
 }
 
 /// Manifiesto de la app del teléfono (PWA). A pantalla completa y en vertical, como una app.
@@ -212,7 +236,17 @@ mod tests {
         assert!(!same_key(&key, &new_key()));
         assert!(!same_key("", &key));
         assert!(!is_key("../../etc"));
-        assert_eq!(url("192.168.1.20", 7300, "ab"), "http://192.168.1.20:7300/remote?key=ab");
+        assert_eq!(url("192.168.1.20", 7300, Role::Operator, "ab"), "http://192.168.1.20:7300/remote?key=ab");
+        assert_eq!(url("192.168.1.20", 7300, Role::Band, "cd"), "http://192.168.1.20:7300/remote?band=cd");
+    }
+
+    #[test]
+    fn la_banda_solo_cambia_la_mezcla() {
+        let mix = Command::parse(r#"{"type":"trackMix","part":"drums","level":"off"}"#).unwrap();
+        let black = Command::parse(r#"{"type":"black"}"#).unwrap();
+        assert!(Role::Band.allows(&mix));
+        assert!(!Role::Band.allows(&black));
+        assert!(Role::Operator.allows(&mix) && Role::Operator.allows(&black));
     }
 
     #[test]

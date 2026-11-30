@@ -9,9 +9,9 @@ use tokio::sync::watch;
 
 use super::board::Op;
 use super::chat;
-use super::domain::url;
+use super::domain::{url, Role};
 use super::server::{self, Shared};
-use super::{save_key, RemoteState, Running};
+use super::{save_key, RemoteState, Running, BAND_KEY_FILE, KEY_FILE};
 use crate::core::error::CommandError;
 
 /// Lo que la consola muestra en Ajustes.
@@ -23,6 +23,9 @@ pub struct RemoteInfo {
     url: Option<String>,
     /// El QR de `url`, como SVG.
     qr: Option<String>,
+    /// La dirección y el QR de la banda: solo la mezcla y el instrumento (D-032).
+    band_url: Option<String>,
+    band_qr: Option<String>,
     /// false si no se encontró red: el teléfono no podrá llegar.
     on_network: bool,
     clients: usize,
@@ -31,14 +34,18 @@ pub struct RemoteInfo {
 fn info(state: &RemoteState) -> RemoteInfo {
     let clients = state.clients.load(Ordering::SeqCst);
     let Some(port) = state.running.lock().unwrap().as_ref().map(|r| r.port) else {
-        return RemoteInfo { running: false, url: None, qr: None, on_network: false, clients };
+        return RemoteInfo { running: false, url: None, qr: None, band_url: None, band_qr: None, on_network: false, clients };
     };
     let ip = server::lan_ip();
-    let address = url(&ip.to_string(), port, &state.key.borrow());
-    let qr = QrCode::new(address.as_bytes())
+    let address = url(&ip.to_string(), port, Role::Operator, &state.key.borrow());
+    let band = url(&ip.to_string(), port, Role::Band, &state.band_key.borrow());
+    RemoteInfo { running: true, qr: qr(&address), url: Some(address), band_qr: qr(&band), band_url: Some(band), on_network: !ip.is_loopback(), clients }
+}
+
+fn qr(address: &str) -> Option<String> {
+    QrCode::new(address.as_bytes())
         .ok()
-        .map(|code| code.render::<svg::Color>().min_dimensions(220, 220).quiet_zone(true).build());
-    RemoteInfo { running: true, url: Some(address), qr, on_network: !ip.is_loopback(), clients }
+        .map(|code| code.render::<svg::Color>().min_dimensions(220, 220).quiet_zone(true).build())
 }
 
 #[tauri::command]
@@ -55,6 +62,7 @@ pub async fn remote_start(app: AppHandle, state: State<'_, RemoteState>) -> Resu
     let shared = Shared {
         app,
         key: state.key.subscribe(),
+        band_key: state.band_key.subscribe(),
         status: state.status.subscribe(),
         stop: stop_rx,
         clients: state.clients.clone(),
@@ -82,10 +90,18 @@ pub fn remote_stop(app: AppHandle, state: State<'_, RemoteState>) -> RemoteInfo 
     info(&state)
 }
 
-/// Clave nueva: los teléfonos conectados se desconectan y hay que volver a escanear el QR.
+/// Claves nuevas (las dos): todos los teléfonos se desconectan y hay que volver a escanear los QR.
 #[tauri::command]
 pub fn remote_reset_key(app: AppHandle, state: State<'_, RemoteState>) -> RemoteInfo {
-    state.key.send_replace(save_key(&app));
+    state.key.send_replace(save_key(&app, KEY_FILE));
+    state.band_key.send_replace(save_key(&app, BAND_KEY_FILE));
+    info(&state)
+}
+
+/// Clave nueva solo para la banda (por si su QR llegó a quien no debía): el operador sigue conectado.
+#[tauri::command]
+pub fn remote_reset_band_key(app: AppHandle, state: State<'_, RemoteState>) -> RemoteInfo {
+    state.band_key.send_replace(save_key(&app, BAND_KEY_FILE));
     info(&state)
 }
 
