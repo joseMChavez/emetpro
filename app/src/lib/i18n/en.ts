@@ -858,6 +858,7 @@ const en: Record<MessageKey, string> = {
   "separator.missingEditor": "The file of the version without voice was not found: the original plays. Prepare it again with “Prepare with the track” or delete it.",
   "mix.title": "Mix",
   "mix.hint": "Remove or soften what is played live. “Rest” is pianos, guitars, keyboards and strings together: they can’t be separated from each other yet.",
+  "mix.onlyVoice": "This track is almost only vocals: without them there is hardly any music left, and what remains (separator leftovers) sounds bad. Did you choose an already separated part instead of the full song?",
   "mix.part.vocals": "Vocals",
   "mix.part.drums": "Drums",
   "mix.part.bass": "Bass",

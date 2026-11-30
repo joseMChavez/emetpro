@@ -858,6 +858,7 @@ const it: Record<MessageKey, string> = {
   "separator.missingEditor": "Non è stato trovato il file della versione senza voce: suona l'originale. Preparala di nuovo con «Prepara con la traccia» o eliminala.",
   "mix.title": "Mix",
   "mix.hint": "Togli o attenua ciò che si suona dal vivo. «Resto» sono pianoforti, chitarre, tastiere e archi insieme: per ora non si possono separare tra loro.",
+  "mix.onlyVoice": "Questa traccia è quasi solo voce: senza di essa resta pochissima musica e quel che resta (residui del separatore) suona male. Hai scelto una parte già separata invece del canto completo?",
   "mix.part.vocals": "Voce",
   "mix.part.drums": "Batteria",
   "mix.part.bass": "Basso",

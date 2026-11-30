@@ -170,6 +170,12 @@
   /** La versión sin voz elegida no se pudo cargar: se trabaja con la original y se avisa. */
   let voicelessMissing = $state(false);
 
+  /**
+   * Sin la voz hay que subir tanto la música para igualar el volumen (el tope es +12 dB) que casi no hay música: la
+   * pista era solo voz, o ya era una parte separada. Lo que queda son restos del separador y suena mal.
+   */
+  const ALMOST_ONLY_VOICE_DB = 11.5;
+
   /** Las partes no se pudieron leer: se trabaja con la original y se avisa. */
   let mixMissing = $state(false);
   /** Preparando la mezcla elegida. */
@@ -673,6 +679,10 @@
       {#if song.stems}
         <div class="mix-box">
           <span class="label">{t("mix.title")}</span>
+          {#if song.stems.voiceOffDb >= ALMOST_ONLY_VOICE_DB}
+            <!-- Sin la voz casi no queda música: suele ser una pista que ya era solo voz (o una parte ya separada). -->
+            <p class="warn small" role="status">{t("mix.onlyVoice")}</p>
+          {/if}
           <Mixer mix={song.mix ?? null} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
           <p class="muted small">{t("mix.hint")}</p>
           <div class="mix-actions">

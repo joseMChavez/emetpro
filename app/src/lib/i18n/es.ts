@@ -857,6 +857,7 @@ const es = {
   "separator.missingEditor": "No se encontró el archivo de la versión sin voz: suena la original. Vuelve a prepararla con «Preparar con la pista» o bórrala.",
   "mix.title": "Mezcla",
   "mix.hint": "Quita o suaviza lo que se toca en vivo. «Resto» son pianos, guitarras, teclados y cuerdas juntos: todavía no se pueden separar entre sí.",
+  "mix.onlyVoice": "Esta pista es casi solo voz: sin ella apenas queda música y lo que queda (restos del separador) suena mal. ¿Elegiste una parte ya separada en lugar de la canción completa?",
   "mix.part.vocals": "Voz",
   "mix.part.drums": "Batería",
   "mix.part.bass": "Bajo",
