@@ -1,7 +1,8 @@
 <script lang="ts">
   // Remoto del músico (D-032): el músico dice qué toca (su parte se quita o suaviza de la pista en la consola) y ve
   // en grande la sección que suena y la que sigue, la letra y la mezcla. No cambia lo que ve la congregación: el
-  // servidor solo le acepta cambios de la mezcla.
+  // servidor ignora sus otras órdenes para que un toque sin querer no cambie la pantalla. No es un control de acceso:
+  // quien tiene la clave puede usar el remoto completo.
   import { t } from "$lib/i18n/index.svelte";
   import { INSTRUMENTS, UNIQUE_INSTRUMENTS, type Instrument, type PhoneChat, type PhoneMessage, type RemoteCommand, type RemoteStatus } from "./protocol";
   import PhoneMixer from "./PhoneMixer.svelte";
