@@ -89,6 +89,9 @@
   let tab = $derived(sourcePanels.some((p) => p.id === settings.tab) ? settings.tab : sourcePanels[0].id);
   /** La sección de contenido ocupa toda la ventana; una barra inferior sigue mostrando preparado y en pantalla. */
   let expanded = $derived(settings.expanded);
+  // El editor de canciones pide todo el ancho, pero solo mientras se ve: los paneles siguen montados al cambiar de
+  // pestaña, y en Plan, Biblia o Textos la vista previa hace falta.
+  let focused = $derived(workspace.focus && tab === "studio" && view === "projection");
   /** Qué pestaña se ve: la vista previa o lo que está en pantalla. Las flechas mueven la que se ve. */
   let stageTab = $state<"prepared" | "live">("live");
   /** Por dónde va el video en la pantalla (lo avisa la ventana de salida), para verlo igual en la consola. */
@@ -708,11 +711,11 @@
   {/if}
 
   <!-- Ampliado (lo elige el operador) o a todo el ancho porque un panel lo pide (el editor de una canción). -->
-  <main class="workspace" class:expanded={expanded || workspace.focus} hidden={view !== "projection"}>
+  <main class="workspace" class:expanded={expanded || focused} hidden={view !== "projection"}>
     <section class="card sources" aria-labelledby="sources-title">
       <div class="card-head">
         <h2 id="sources-title">{t(sourcePanels.find((p) => p.id === tab)!.label)}</h2>
-        {#if !workspace.focus}
+        {#if !focused}
         <button class="btn ghost" onclick={() => setExpanded(!expanded)} title={expanded ? undefined : t("layout.expandHint")}>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d={expanded ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} />
@@ -866,7 +869,7 @@
   </main>
   </div>
 
-  {#if expanded && !workspace.focus && view === "projection"}
+  {#if expanded && !focused && view === "projection"}
     <!-- Modo ampliado: lo esencial de «Preparado» y «En pantalla» sigue a mano. -->
     <footer class="dock">
       <div class="dock-part">
