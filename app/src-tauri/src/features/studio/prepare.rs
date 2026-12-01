@@ -1,10 +1,11 @@
 // «Preparar con la pista» (D-029): de una vez, lo que hace falta para que la canción quede lista. Se lee la pista
-// una sola vez; si hay separador, se separa la voz (y se guarda la versión sin voz si se pidió) y Whisper oye la
-// voz sola, que entiende mucho mejor que con la banda. Con lo que oye, la interfaz arma la letra si no la hay y
+// una sola vez; si hay separador, se separa (y se guardan las partes si se pidió, D-031) y Whisper oye la voz
+// sola, que entiende mucho mejor que con la banda. Con lo que oye, la interfaz arma la letra si no la hay y
 // coloca cada diapositiva donde se canta (whisper.ts, sync.ts).
 use std::path::Path;
 
-use super::separate::{audio, runtime as separator};
+use super::separate::mixdown::{self, VoiceCompensation};
+use super::separate::{audio, demucs, runtime as separator};
 use super::whisper::{self, Segment};
 
 pub enum PrepareError {
@@ -23,8 +24,8 @@ pub enum Step {
 pub struct Prepared {
     /// Lo que se oyó, con el tiempo de cada palabra (vacío si no se pidió oír).
     pub segments: Vec<Segment>,
-    /// Duración de la pista sin voz guardada, si se pidió.
-    pub instrumental_ms: Option<u32>,
+    /// Las partes guardadas, si se pidió: su duración y cuánto subir la mezcla sin voz o con la voz baja.
+    pub stems: Option<(u32, VoiceCompensation)>,
     /// Whisper oyó la voz separada (no la mezcla).
     pub clean_voice: bool,
     /// Dónde arranca a cantar la voz separada (ms); vacío sin separar.
@@ -33,8 +34,8 @@ pub struct Prepared {
 
 pub struct Request<'a> {
     pub track: &'a Path,
-    /// Guardar aquí la versión sin voz (FLAC).
-    pub instrumental: Option<&'a Path>,
+    /// Guardar aquí las partes (FLAC): voz, batería, bajo y resto.
+    pub stems: Option<[&'a Path; 4]>,
     /// Oír la letra con este modelo de Whisper.
     pub whisper_model: Option<&'a Path>,
     pub language: Option<&'a str>,
@@ -45,20 +46,22 @@ pub struct Request<'a> {
 pub fn prepare(data: &Path, request: Request, step: impl Fn(Step) + Send + Sync + 'static) -> Result<Prepared, PrepareError> {
     step(Step::Reading);
     let mix = audio::decode(request.track).map_err(PrepareError::Failed)?;
-    // Se separa si se pidió la versión sin voz o, para oír mejor, si el separador ya está descargado.
-    let separate = request.instrumental.is_some() || (request.whisper_model.is_some() && separator::installed(data).is_some());
+    // Se separa si se pidieron las partes o, para oír mejor, si el separador ya está descargado.
+    let separate = request.stems.is_some() || (request.whisper_model.is_some() && separator::installed(data).is_some());
     let mut voice = None;
+    let mut saved = None;
     if separate {
-        let stems = separator::separate_audio(data, &mix, &mut |k, n| step(Step::Separating(k, n))).map_err(PrepareError::Separator)?;
-        if let Some(target) = request.instrumental {
+        let mut stems = separator::separate_audio(data, &mix, &mut |k, n| step(Step::Separating(k, n))).map_err(PrepareError::Separator)?;
+        if let Some(targets) = request.stems {
             step(Step::Saving);
-            separator::save_instrumental(target, stems.instrumental, &mix).map_err(PrepareError::Separator)?;
+            let compensation = mixdown::compensation(&stems, &mix);
+            mixdown::save(targets, &stems).map_err(PrepareError::Failed)?;
+            saved = Some((separator::duration_ms(&mix), compensation));
         }
-        voice = Some(stems.vocals);
+        voice = Some(std::mem::take(&mut stems.sources[demucs::VOCALS]));
     }
-    let instrumental_ms = request.instrumental.map(|_| separator::duration_ms(&mix));
     let Some(model) = request.whisper_model else {
-        return Ok(Prepared { segments: Vec::new(), instrumental_ms, clean_voice: false, onsets: Vec::new() });
+        return Ok(Prepared { segments: Vec::new(), stems: saved, clean_voice: false, onsets: Vec::new() });
     };
     step(Step::Listening(0));
     let clean_voice = voice.is_some();
@@ -68,7 +71,7 @@ pub fn prepare(data: &Path, request: Request, step: impl Fn(Step) + Send + Sync 
     drop(mix);
     let progress = move |p: i32| step(Step::Listening(p));
     let segments = whisper::transcribe(model, &samples, request.language, request.prompt, progress).map_err(PrepareError::Whisper)?;
-    Ok(Prepared { segments, instrumental_ms, clean_voice, onsets })
+    Ok(Prepared { segments, stems: saved, clean_voice, onsets })
 }
 
 #[cfg(test)]
@@ -86,7 +89,7 @@ mod tests {
         let started = std::time::Instant::now();
         let request = Request {
             track: &var("EMETPRO_TRACK"),
-            instrumental: None,
+            stems: None,
             whisper_model: Some(&var("EMETPRO_WHISPER_MODEL")),
             language: Some("es"),
             prompt: "Noche de paz",

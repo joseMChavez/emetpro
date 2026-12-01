@@ -75,8 +75,11 @@ export const tauriPlatform: Platform = {
   studioSeparatorCancel: () => invoke("plugin:studio|studio_separator_cancel"),
   studioSeparatorRemove: () => invoke("plugin:studio|studio_separator_remove"),
   onSeparatorProgress: (handler) => listen<SeparatorProgress>("separator-progress", (event) => handler(event.payload)),
-  studioPrepare: (path, name, language, prompt, listenTo, voiceless) =>
-    invoke("plugin:studio|studio_prepare", { path, name, language, prompt, listen: listenTo, voiceless }),
+  studioPrepare: (path, names, language, prompt, listenTo, separate) =>
+    invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),
+  studioMix: (stems, mix) => invoke("plugin:studio|studio_mix", { stems, mix }),
+  studioExportStems: (stems, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { stems, title, pickerTitle }),
+  studioStemActivity: (stems) => invoke("plugin:studio|studio_stem_activity", { stems }),
   onPrepareProgress: (handler) => listen<PrepareProgress>("prepare-progress", (event) => handler(event.payload)),
   studioExport: (title, filterName, fileName, songIds) =>
     invoke("plugin:transfer|studio_export", { title, filterName, fileName, songIds }),
@@ -94,6 +97,7 @@ export const tauriPlatform: Platform = {
   remoteStart: () => invoke("plugin:remote|remote_start"),
   remoteStop: () => invoke("plugin:remote|remote_stop"),
   remoteResetKey: () => invoke("plugin:remote|remote_reset_key"),
+  remoteResetBandKey: () => invoke("plugin:remote|remote_reset_band_key"),
   remotePublish: (status) => invoke("plugin:remote|remote_publish", { status }),
   remoteThumbsStart: (doc, total) => invoke("plugin:remote|remote_thumbs_start", { doc, total }),
   // Los bytes van tal cual (sin JSON); el documento y la página, en cabeceras.
@@ -108,6 +112,8 @@ export const tauriPlatform: Platform = {
   remoteChatSend: (to, text, replies) => invoke("plugin:remote|remote_chat_send", { to, text, replies }),
   remoteChatClose: (id) => invoke("plugin:remote|remote_chat_close", { id }),
   remoteChatPhrases: (phrases) => invoke("plugin:remote|remote_chat_phrases", { phrases }),
+  remoteBandDecide: (id, grant) => invoke("plugin:remote|remote_band_decide", { id, grant }),
+  remoteBandRelease: (device) => invoke("plugin:remote|remote_band_release", { device }),
   remoteNotify: (title, body, always) => invoke("plugin:remote|remote_notify", { title, body, always }),
   onRemoteChat: (handler) => listen<ConsoleChat>("remote-chat", (event) => handler(event.payload)),
   transferImportPick: (title, filterName) => invoke("plugin:transfer|transfer_import_pick", { title, filterName }),

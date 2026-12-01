@@ -274,7 +274,30 @@ export interface MediaSong {
   instrumental?: AudioTrack | null;
   /** Suena la pista sin voz en lugar de la original. */
   voiceless?: boolean;
+  /** La pista separada en voz, batería, bajo y resto (D-031). Con partes, `mix` reemplaza a `voiceless`. */
+  stems?: Stems | null;
+  /** Cómo suena cada parte; ausente = todas normales (suena la original). */
+  mix?: Mix | null;
 }
+
+/** Las partes de una pista: duran lo mismo que la original y sirven los mismos tiempos. */
+export interface Stems {
+  vocals: AudioTrack;
+  drums: AudioTrack;
+  bass: AudioTrack;
+  /** Lo que no es voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. */
+  other: AudioTrack;
+  /** Cuánto se sube la mezcla con la voz quitada o baja (lo mide el separador). */
+  voiceOffDb: number;
+  voiceLowDb: number;
+}
+
+export type StemPart = "vocals" | "drums" | "bass" | "other";
+/** Normal, bajo (−9 dB) o quitado. */
+export type Level = "normal" | "low" | "off";
+export type Mix = Partial<Record<StemPart, Level>>;
+/** Cuándo suena cada parte: tramos [inicio, fin) en ms (para avisar al músico cuándo entra). */
+export type StemActivity = Record<StemPart, [number, number][]>;
 
 /** Tónica en semitonos desde Do (0 = Do, 7 = Sol) y si es menor. */
 export interface MusicalKey {
@@ -286,7 +309,7 @@ export type IssueCode =
   | "missingTitle" | "invalidReference" | "missingId" | "duplicateId" | "emptyOrder" | "unknownSection" | "trackWithoutAudio" | "invalidAudio"
   | "timeOutOfTrack" | "entriesOutOfOrder" | "sameEntryStart" | "unknownSlide" | "duplicateCue" | "slidesOutOfOrder" | "slideOutsideEntry"
   | "linesOutOfOrder" | "lineOutsideSlide" | "lineEndBeforeStart" | "linesOverlap" | "wordsOutOfOrder" | "wordOutsideLine"
-  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing";
+  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing" | "stemsMissing" | "silentMix";
 
 export interface SongIssue {
   code: IssueCode;
@@ -542,6 +565,9 @@ export interface RemoteInfo {
   url: string | null;
   /** El QR de `url` como SVG. */
   qr: string | null;
+  /** La dirección y el QR de la banda: solo la mezcla y el instrumento (D-032). */
+  bandUrl: string | null;
+  bandQr: string | null;
   /** false si no hay red: el teléfono no podrá llegar. */
   onNetwork: boolean;
   clients: number;
@@ -650,10 +676,17 @@ export interface Platform {
   studioSeparatorRemove(): Promise<void>;
   onSeparatorProgress(handler: (progress: SeparatorProgress) => void): Promise<() => void>;
   /**
-   * Prepara una canción con su pista de una vez (D-029): lee la pista, separa la voz si hay separador (y guarda la
-   * versión sin voz si `voiceless`), y si `listen` oye la letra con Whisper. `language` "" = que lo adivine.
+   * Prepara una canción con su pista de una vez (D-029): lee la pista, la separa si hay separador (y guarda las
+   * partes si `separate`, con los nombres `names`: voz, batería, bajo y resto), y si `listen` oye la letra con
+   * Whisper. `language` "" = que lo adivine.
    */
-  studioPrepare(path: string, name: string, language: string, prompt: string, listen: boolean, voiceless: boolean): Promise<PreparedTrack>;
+  studioPrepare(path: string, names: string[], language: string, prompt: string, listen: boolean, separate: boolean): Promise<PreparedTrack>;
+  /** La pista con esa mezcla de las partes (se hace la primera vez y se reutiliza): su ruta para `studioReadAudio`. */
+  studioMix(stems: Stems, mix: Mix): Promise<string>;
+  /** Copia las partes a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
+  studioExportStems(stems: Stems, title: string, pickerTitle: string): Promise<number | null>;
+  /** Cuándo suena cada parte (se calcula leyendo las partes, un segundo, y se recuerda). */
+  studioStemActivity(stems: Stems): Promise<StemActivity>;
   onPrepareProgress(handler: (progress: PrepareProgress) => void): Promise<() => void>;
 
   // Planes del culto (features/plans)
@@ -675,8 +708,10 @@ export interface Platform {
   remoteInfo(): Promise<RemoteInfo>;
   remoteStart(): Promise<RemoteInfo>;
   remoteStop(): Promise<RemoteInfo>;
-  /** Clave nueva: se desconectan los teléfonos y hay que volver a escanear el QR. */
+  /** Claves nuevas (operador y banda): se desconectan todos los teléfonos y hay que volver a escanear los QR. */
   remoteResetKey(): Promise<RemoteInfo>;
+  /** Clave nueva solo para la banda: el operador sigue conectado. */
+  remoteResetBandKey(): Promise<RemoteInfo>;
   /** Lo que verán los teléfonos (features/remote/protocol.ts). */
   remotePublish(status: unknown): Promise<void>;
   /** Otro PDF en pantalla, de `total` páginas: se olvidan las miniaturas del anterior. */
@@ -700,6 +735,10 @@ export interface Platform {
   remoteChatClose(id: string): Promise<boolean>;
   /** Las frases que el teléfono ofrece para mandar a la consola. */
   remoteChatPhrases(phrases: string[]): Promise<void>;
+  /** Dar (o no) a quien lo pidió un instrumento que ya tenía otro (remoto del músico, D-032). */
+  remoteBandDecide(id: string, grant: boolean): Promise<boolean>;
+  /** Dejar libre el instrumento de un músico. */
+  remoteBandRelease(device: string): Promise<boolean>;
   /** Notificación del sistema; sin `always`, solo si la consola no está al frente. Devuelve si se mostró. */
   remoteNotify(title: string, body: string, always: boolean): Promise<boolean>;
   onRemoteChat(handler: (chat: ConsoleChat) => void): Promise<() => void>;
@@ -795,8 +834,8 @@ export type PrepareProgress =
 export interface PreparedTrack {
   /** Lo que se oyó, con el tiempo de cada palabra (vacío si no se pidió oír). */
   segments: WhisperSegment[];
-  /** La versión sin voz, si se pidió. */
-  instrumental: AudioTrack | null;
+  /** Las partes, si se pidieron. */
+  stems: Stems | null;
   /** Se oyó la voz separada (más fiable que la mezcla). */
   cleanVoice: boolean;
   /** Dónde arranca a cantar la voz separada (ms). */

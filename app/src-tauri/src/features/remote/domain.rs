@@ -47,6 +47,18 @@ pub enum Command {
     TrackTone { semitones: i8 },
     /// Con voz o sin voz (si la canción tiene versión sin voz).
     TrackVoice { voiceless: bool },
+    /// Cómo suena una parte de la pista (si la canción tiene partes, D-031).
+    TrackMix { part: MixPart, level: crate::features::studio::domain::Level },
+}
+
+/// Las partes de una pista separada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MixPart {
+    Vocals,
+    Drums,
+    Bass,
+    Other,
 }
 
 /// El texto principal o, en la Biblia, la segunda versión.
@@ -62,6 +74,11 @@ const MAX_TEXT: usize = 512;
 
 impl Command {
     /// None si no es una orden conocida o trae números imposibles.
+    /// Cambia solo cómo suena la pista: lo único que puede mandar el remoto del músico.
+    pub fn is_mix(&self) -> bool {
+        matches!(self, Command::TrackMix { .. } | Command::TrackVoice { .. })
+    }
+
     pub fn parse(text: &str) -> Option<Command> {
         let command: Command = serde_json::from_str(text).ok()?;
         command.is_valid().then_some(command)
@@ -101,9 +118,33 @@ pub fn same_key(given: &str, expected: &str) -> bool {
     given.len() == expected.len() && given.bytes().zip(expected.bytes()).fold(0, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// Con qué clave entró un teléfono (D-032). Hay dos QR: el del operador maneja todo; el de la banda solo cambia la
+/// mezcla y dice qué toca. Lo decide la clave, no lo que el teléfono diga de sí mismo: una foto del QR de la banda
+/// que llegue a quien no debe no sirve para cambiar lo que ve la congregación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Operator,
+    Band,
+}
+
+impl Role {
+    /// El parámetro de la dirección que lleva la clave.
+    pub fn param(self) -> &'static str {
+        match self {
+            Role::Operator => "key",
+            Role::Band => "band",
+        }
+    }
+
+    /// Si una orden del teléfono pasa a la consola.
+    pub fn allows(self, command: &Command) -> bool {
+        self == Role::Operator || command.is_mix()
+    }
+}
+
 /// Dirección que se abre en el teléfono (la del QR).
-pub fn url(host: &str, port: u16, key: &str) -> String {
-    format!("http://{host}:{port}/remote?key={key}")
+pub fn url(host: &str, port: u16, role: Role, key: &str) -> String {
+    format!("http://{host}:{port}/remote?{}={key}", role.param())
 }
 
 /// Manifiesto de la app del teléfono (PWA). A pantalla completa y en vertical, como una app.
@@ -158,6 +199,12 @@ mod tests {
         assert_eq!(Command::parse(r#"{"type":"trackTone","semitones":300}"#), None);
         assert_eq!(Command::parse(r#"{"type":"trackVoice","voiceless":true}"#), Some(Command::TrackVoice { voiceless: true }));
         assert_eq!(Command::parse(r#"{"type":"trackVoice"}"#), None);
+        assert_eq!(
+            Command::parse(r#"{"type":"trackMix","part":"drums","level":"off"}"#),
+            Some(Command::TrackMix { part: MixPart::Drums, level: crate::features::studio::domain::Level::Off })
+        );
+        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"piano","level":"off"}"#), None);
+        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"bass","level":"loud"}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":0}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":-1}"#), None);
         assert_eq!(Command::parse(r#"{"type":"showSheet","id":"h1"}"#), Some(Command::ShowSheet { id: "h1".into() }));
@@ -189,7 +236,17 @@ mod tests {
         assert!(!same_key(&key, &new_key()));
         assert!(!same_key("", &key));
         assert!(!is_key("../../etc"));
-        assert_eq!(url("192.168.1.20", 7300, "ab"), "http://192.168.1.20:7300/remote?key=ab");
+        assert_eq!(url("192.168.1.20", 7300, Role::Operator, "ab"), "http://192.168.1.20:7300/remote?key=ab");
+        assert_eq!(url("192.168.1.20", 7300, Role::Band, "cd"), "http://192.168.1.20:7300/remote?band=cd");
+    }
+
+    #[test]
+    fn la_banda_solo_cambia_la_mezcla() {
+        let mix = Command::parse(r#"{"type":"trackMix","part":"drums","level":"off"}"#).unwrap();
+        let black = Command::parse(r#"{"type":"black"}"#).unwrap();
+        assert!(Role::Band.allows(&mix));
+        assert!(!Role::Band.allows(&black));
+        assert!(Role::Operator.allows(&mix) && Role::Operator.allows(&black));
     }
 
     #[test]

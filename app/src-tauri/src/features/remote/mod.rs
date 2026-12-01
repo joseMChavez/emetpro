@@ -36,6 +36,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::remote_start,
             commands::remote_stop,
             commands::remote_reset_key,
+            commands::remote_reset_band_key,
             commands::remote_publish,
             commands::remote_thumbs_start,
             commands::remote_thumb,
@@ -46,12 +47,16 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::remote_chat_send,
             commands::remote_chat_close,
             commands::remote_chat_phrases,
+            commands::remote_band_decide,
+            commands::remote_band_release,
             commands::remote_notify,
         ])
         .setup(|app, _api| {
-            let key = load_key(app);
+            let key = load_key(app, KEY_FILE);
+            let band_key = load_key(app, BAND_KEY_FILE);
             app.manage(RemoteState {
                 key: watch::channel(key).0,
+                band_key: watch::channel(band_key).0,
                 status: watch::channel("null".to_string()).0,
                 running: Mutex::new(None),
                 clients: Arc::new(AtomicUsize::new(0)),
@@ -66,7 +71,10 @@ pub fn plugin() -> TauriPlugin<Wry> {
 }
 
 pub struct RemoteState {
+    /// La clave del QR del operador (todo el control remoto).
     key: watch::Sender<String>,
+    /// La clave del QR de la banda: solo la mezcla y el instrumento (D-032).
+    band_key: watch::Sender<String>,
     status: watch::Sender<String>,
     running: Mutex<Option<Running>>,
     clients: Arc<AtomicUsize>,
@@ -183,23 +191,26 @@ struct Running {
     _stop: watch::Sender<bool>,
 }
 
-fn key_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|dir| dir.join("remote-key"))
+pub(crate) const KEY_FILE: &str = "remote-key";
+pub(crate) const BAND_KEY_FILE: &str = "remote-band-key";
+
+fn key_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join(name))
 }
 
 /// La clave se guarda para que el QR escaneado siga valiendo de un culto a otro.
-fn load_key(app: &AppHandle) -> String {
-    let saved = key_file(app).and_then(|f| std::fs::read_to_string(f).ok()).map(|k| k.trim().to_string());
+fn load_key(app: &AppHandle, name: &str) -> String {
+    let saved = key_file(app, name).and_then(|f| std::fs::read_to_string(f).ok()).map(|k| k.trim().to_string());
     match saved {
         Some(key) if is_key(&key) => key,
-        _ => save_key(app),
+        _ => save_key(app, name),
     }
 }
 
 /// Clave nueva, guardada. Si no se puede guardar, vale hasta cerrar EmetPro.
-fn save_key(app: &AppHandle) -> String {
+fn save_key(app: &AppHandle, name: &str) -> String {
     let key = new_key();
-    if let Some(file) = key_file(app) {
+    if let Some(file) = key_file(app, name) {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

@@ -10,12 +10,17 @@
   import type { PhoneChat, PhoneMessage, RemoteCommand, RemoteStatus, ServerMessage } from "./protocol";
   import BoardPad from "./BoardPad.svelte";
   import RemoteChat from "./RemoteChat.svelte";
+  import RemoteMusician from "./RemoteMusician.svelte";
   import { keyWithTone } from "$lib/features/studio/keylabel";
+  import PhoneMixer from "./PhoneMixer.svelte";
   import { hiddenAt, sectionOf, summaries } from "$lib/features/plans/sections";
   import { folded, setFolded, toggleFold, unfold } from "$lib/features/plans/fold.svelte";
   import { applyMessage, applyOp, emptyBoard, type Board, type BoardOp } from "./board";
 
   const KEY_STORAGE = "emetpro-remote-key";
+  /** La clave del QR de la banda (D-032), y con cuál se entró la última vez. */
+  const BAND_STORAGE = "emetpro-remote-band";
+  const ROLE_STORAGE = "emetpro-remote-role";
   /** Donde la guardaba la app cuando se llamaba Selah: así un teléfono ya emparejado no tiene que volver a escanear. */
   const LEGACY_KEY_STORAGE = "selah-remote-key";
   const RETRY_MS = [1000, 2000, 3000, 5000];
@@ -31,11 +36,18 @@
     | { kind: "chapters"; book: number }
     | { kind: "verses"; bible: string; book: number; chapter: number; verses: Verse[] };
 
-  const key = readKey();
+  type Access = { role: "operator" | "band"; key: string };
+  const access = readAccess();
+  const key = access?.key ?? null;
+  /** El parámetro con que va la clave: el servidor da permisos según con cuál se entra. */
+  const keyParam = access?.role === "band" ? "band" : "key";
   let connection = $state<Connection>(key ? "connecting" : "noKey");
   let status = $state<RemoteStatus | null>(null);
   /** Mensajes con la consola (RemoteChat.svelte). */
   let chat = $state<PhoneChat | null>(null);
+  let chatBox = $state<ReturnType<typeof RemoteChat>>();
+  /** Remoto del músico (D-032): este teléfono entró con el QR de la banda. Lo decide la clave, no el teléfono. */
+  const musician = access?.role === "band";
   /** Sube cada vez que se abre la conexión: el teléfono vuelve a presentarse. */
   let link = $state(0);
   let step = $state<Step>({ kind: "books" });
@@ -86,12 +98,23 @@
   let oldTestament = $derived(bible?.books.filter((b) => b.number < FIRST_NEW_TESTAMENT_BOOK) ?? []);
   let newTestament = $derived(bible?.books.filter((b) => b.number >= FIRST_NEW_TESTAMENT_BOOK) ?? []);
 
-  /** La clave llega en el QR (?key=…) y se recuerda, para volver a abrir la página sin escanear. */
-  function readKey(): string | null {
-    const fromUrl = new URLSearchParams(location.search).get("key");
+  /** La clave llega en el QR (?key=… el del operador, ?band=… el de la banda) y se recuerda, para volver a abrir la
+   *  página sin escanear. Vale el último QR escaneado. */
+  function readAccess(): Access | null {
+    const params = new URLSearchParams(location.search);
+    const operatorKey = params.get("key");
+    const bandKey = params.get("band");
+    const fromUrl: Access | null = operatorKey ? { role: "operator", key: operatorKey } : bandKey ? { role: "band", key: bandKey } : null;
     try {
-      if (fromUrl) localStorage.setItem(KEY_STORAGE, fromUrl);
-      return fromUrl ?? localStorage.getItem(KEY_STORAGE) ?? localStorage.getItem(LEGACY_KEY_STORAGE);
+      if (fromUrl) {
+        localStorage.setItem(fromUrl.role === "band" ? BAND_STORAGE : KEY_STORAGE, fromUrl.key);
+        localStorage.setItem(ROLE_STORAGE, fromUrl.role);
+        return fromUrl;
+      }
+      const savedBand = localStorage.getItem(BAND_STORAGE);
+      if (localStorage.getItem(ROLE_STORAGE) === "band" && savedBand) return { role: "band", key: savedBand };
+      const saved = localStorage.getItem(KEY_STORAGE) ?? localStorage.getItem(LEGACY_KEY_STORAGE);
+      return saved ? { role: "operator", key: saved } : null;
     } catch {
       return fromUrl;
     }
@@ -119,7 +142,7 @@
     clearTimeout(retryTimer);
     socket?.close();
     let opened = false;
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?key=${encodeURIComponent(key)}`);
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${keyParam}=${encodeURIComponent(key)}`);
     socket = ws;
     if (connection !== "open") connection = "connecting";
     ws.onopen = () => {
@@ -159,7 +182,7 @@
 
   async function keyRejected(): Promise<boolean> {
     try {
-      const response = await fetch(`/api/chapter?key=${encodeURIComponent(key ?? "")}&bible=-&book=1&chapter=1`);
+      const response = await fetch(`/api/check?${keyParam}=${encodeURIComponent(key ?? "")}`);
       return response.status === 401;
     } catch {
       return false;
@@ -433,7 +456,7 @@
 <svelte:head>
   <title>EmetPro · {t("remote.title")}</title>
   <!-- Instalable en la pantalla de inicio. El manifiesto lleva la clave para que la app abra ya vinculada. -->
-  <link rel="manifest" href={`/remote.webmanifest${key ? `?key=${encodeURIComponent(key)}` : ""}`} />
+  <link rel="manifest" href={`/remote.webmanifest${key ? `?${keyParam}=${encodeURIComponent(key)}` : ""}`} />
   <link rel="apple-touch-icon" href="/remote/apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -448,10 +471,10 @@
     <div class="head-right">
       <span class="conn" class:ok={connection === "open"}>
         <span class="dot" aria-hidden="true"></span>
-        {connection === "open" ? t("remote.connected") : connection === "connecting" ? t("remote.connecting") : ""}
+        <span class="conn-label">{connection === "open" ? t("remote.connected") : connection === "connecting" ? t("remote.connecting") : ""}</span>
       </span>
       {#if connection !== "noKey" && connection !== "rejected"}
-        <RemoteChat {chat} online={connection === "open"} {link} send={talk} />
+        <RemoteChat bind:this={chatBox} {chat} online={connection === "open"} {link} send={talk} />
       {/if}
       {#if canFullscreen}
         <button class="btn ghost icon" onclick={toggleFullscreen} aria-label={t(fullscreen ? "remote.exitFullscreen" : "remote.fullscreen")}>
@@ -465,6 +488,9 @@
 
   {#if connection === "noKey" || connection === "rejected"}
     <p class="notice">{t(connection === "noKey" ? "remote.noKey" : "remote.rejected")}</p>
+  {:else if musician}
+    {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
+    <RemoteMusician {status} {chat} online={connection === "open"} {link} send={talk} {command} onname={() => chatBox?.askName()} />
   {:else}
     {#if connection === "offline"}<p class="notice">{t("remote.offline")}</p>{/if}
 
@@ -570,7 +596,10 @@
                 </div>
                 {#if studio.key}<p class="studio-key">♪ {keyWithTone(studio.key, tone)}</p>{/if}
               {/if}
-              {#if studio.voiceless !== undefined && studio.voiceless !== null}
+              {#if studio.mix}
+                <!-- Quitar o suavizar lo que se toca en vivo (D-031): igual que en la consola. -->
+                <PhoneMixer mix={studio.mix} mixing={studio.mixing} online={connection === "open"} {command} />
+              {:else if studio.voiceless !== undefined && studio.voiceless !== null}
                 {@const voiceless = studio.voiceless}
                 <div class="studio-row voice" role="group" aria-label={t("separator.plays")}>
                   <span class="muted">{t("separator.plays")}</span>
@@ -1027,6 +1056,10 @@
   .studio-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .studio-row.tone { align-items: center; }
   .studio-row.voice { align-items: center; }
+  /* En un teléfono pequeño no cabe «Conectado»: queda el punto verde, que dice lo mismo. */
+  @media (max-width: 400px) {
+    .conn-label { display: none; }
+  }
   .studio-row.voice .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .studio-row.tone .btn { min-width: 52px; font-size: 20px; font-weight: 700; }
   .studio-behind { margin: 0; font-weight: 700; color: var(--live); }

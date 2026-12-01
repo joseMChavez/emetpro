@@ -1,6 +1,6 @@
 <script lang="ts">
-  // «Preparar con la pista» (D-029): con la pista cargada, de una vez y en este orden, sacar la letra (si no la
-  // tiene), colocar cada diapositiva donde se canta y guardar la versión sin voz. La pista se lee una sola vez y,
+  // «Preparar con la pista» (D-029, D-031): con la pista cargada, de una vez y en este orden, sacar la letra (si no
+  // la tiene), colocar cada diapositiva donde se canta y separarla en partes (voz, batería, bajo y resto). La pista se lee una sola vez y,
   // si hay separador, Whisper oye la voz sola (mucho más fiable que la mezcla). Todo queda en el editor para
   // revisarlo antes de guardar.
   import { onMount } from "svelte";
@@ -10,6 +10,7 @@
   import { loadRecognizer, recognizer } from "./recognizer.svelte";
   import { loadSeparator, separator } from "./separator.svelte";
   import RecognizerDownload from "./RecognizerDownload.svelte";
+  import { PARTS } from "./mix";
   import type { PrepareChoice } from "./sync";
   import SeparatorDownload from "./SeparatorDownload.svelte";
 
@@ -17,7 +18,7 @@
     audio,
     title,
     hasLyrics,
-    hasInstrumental,
+    hasStems,
     disabled = false,
     prepare,
     onprepared,
@@ -26,7 +27,8 @@
     title: string;
     /** La canción ya tiene letra: no se saca (se sincroniza la que hay). */
     hasLyrics: boolean;
-    hasInstrumental: boolean;
+    /** Ya está separada en partes: separar es «volver a separar». */
+    hasStems: boolean;
     disabled?: boolean;
     /** Antes de empezar (p. ej. pausar la pista del editor). */
     prepare?: () => void;
@@ -82,10 +84,10 @@
   });
 
   function show() {
-    // Lo que tiene sentido con lo que ya hay: sin letra, sacarla; sin versión sin voz, hacerla (si se puede).
+    // Lo que tiene sentido con lo que ya hay: sin letra, sacarla; sin partes, separarla (si se puede).
     lyrics = !hasLyrics;
     sync = true;
-    voice = !hasInstrumental && separatorAvailable;
+    voice = !hasStems && separatorAvailable;
     error = null;
     open = true;
   }
@@ -96,7 +98,8 @@
     error = null;
     progress = { phase: "reading" };
     try {
-      const result = await platform.studioPrepare(audio.path, `${audio.name} (${t("separator.voicelessName")})`, language, title.trim(), listen, voice);
+      const names = PARTS.map((p) => t(`mix.part.${p}`));
+      const result = await platform.studioPrepare(audio.path, names, language, title.trim(), listen, voice);
       onprepared(result, { lyrics, sync, voice });
       open = false;
     } catch (e) {
@@ -131,7 +134,7 @@
         </label>
         <label class="check">
           <input type="checkbox" bind:checked={voice} disabled={!separatorAvailable} />
-          <span>{t(hasInstrumental ? "prepare.voiceAgain" : "prepare.voice")} {#if !separatorAvailable}<span class="muted small">· {t("error.separatorUnavailable")}</span>{/if}</span>
+          <span>{t(hasStems ? "prepare.voiceAgain" : "prepare.voice")} {#if !separatorAvailable}<span class="muted small">· {t("error.separatorUnavailable")}</span>{/if}</span>
         </label>
         {#if listen}
           <label class="field-row">

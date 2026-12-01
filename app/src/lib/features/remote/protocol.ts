@@ -2,7 +2,7 @@
 // Este archivo no importa nada de Tauri: lo usa también la página del teléfono, que corre en un navegador.
 import type { BoardMessage } from "./board";
 import type { MarkColor, MarkPart, MarkStyle } from "$lib/features/marks/marks";
-import type { MusicalKey } from "$lib/platform/types";
+import type { Level, Mix, MusicalKey, StemActivity, StemPart } from "$lib/platform/types";
 
 /** Órdenes del teléfono. Deben coincidir con `domain::Command` del backend. */
 export type RemoteCommand =
@@ -35,7 +35,9 @@ export type RemoteCommand =
   | { type: "studioSection"; id: string }
   /** El tono de la canción que suena (semitonos, de −6 a +6). */
   | { type: "trackTone"; semitones: number }
-  | { type: "trackVoice"; voiceless: boolean };
+  | { type: "trackVoice"; voiceless: boolean }
+  /** Cómo suena una parte de la pista (si la canción tiene partes, D-031). */
+  | { type: "trackMix"; part: StemPart; level: Level };
 
 /** Algo que se puede volver a poner en pantalla desde el teléfono: lo preparado en la consola o lo reciente. */
 export interface RemoteItem {
@@ -111,6 +113,16 @@ export interface RemoteStudio {
   key?: MusicalKey | null;
   /** Suena sin voz; null si la canción no tiene versión sin voz (no se puede elegir). */
   voiceless?: boolean | null;
+  /** Cómo suena cada parte, si la canción tiene partes (D-031); null si no. Con partes, reemplaza a `voiceless`. */
+  mix?: Mix | null;
+  /** Preparando la mezcla pedida. */
+  mixing?: boolean;
+  /** La sección que viene después de la que está en pantalla (para el músico); null si es la última. */
+  next?: string | null;
+  /** Por dónde iba la pista al publicarse (ms). Con `playing`, el teléfono cuenta el resto con su reloj. */
+  ms?: number;
+  /** Cuándo suena cada parte (si la canción tiene partes): el músico ve cuándo entra la suya. */
+  activity?: StemActivity | null;
   sections: { id: string; name: string; current: boolean }[];
   /**
    * Se puso otra cosa en pantalla y la canción sigue sonando: su título. `asking`: todavía no se eligió entre
@@ -177,7 +189,17 @@ export interface PhoneChat {
   mine: { id: string; text: string; at: number; read: boolean }[];
   /** Las frases que ofrece para mandar a la consola. */
   phrases: string[];
+  /** Remoto del músico (D-032): lo que toca, el que pidió (si lo tiene otro) y quién tiene los únicos. */
+  instrument?: Instrument | null;
+  claim?: Instrument | null;
+  taken?: { instrument: Instrument; name: string }[];
 }
+
+/** Lo que toca un músico. Como `chat::Instrument` del backend. */
+export type Instrument = "drums" | "bass" | "piano" | "keys" | "acousticGuitar" | "electricGuitar" | "vocals" | "winds" | "other";
+export const INSTRUMENTS: Instrument[] = ["vocals", "piano", "keys", "acousticGuitar", "electricGuitar", "bass", "drums", "winds", "other"];
+/** Solo uno a la vez (si otro lo pide, decide la consola). */
+export const UNIQUE_INSTRUMENTS: Instrument[] = ["drums", "bass", "piano"];
 
 /** Lo que dice el teléfono sobre los mensajes. Deben coincidir con `chat::PhoneMessage` del backend. */
 export type PhoneMessage =
@@ -185,7 +207,9 @@ export type PhoneMessage =
   | { type: "seen"; id: string }
   /** null = «Entendido» de un aviso sin respuestas. */
   | { type: "reply"; id: string; reply: number | null }
-  | { type: "say"; text: string };
+  | { type: "say"; text: string }
+  /** Entra como músico con ese instrumento; null = deja de serlo. */
+  | { type: "play"; instrument: Instrument | null };
 
 /** Mensaje del servidor al teléfono. `status` es null hasta que la consola publica por primera vez.
  *  Los de la pizarra (board.ts) y los mensajes con la consola llegan por el mismo WebSocket. */
@@ -199,6 +223,17 @@ export interface ChatPerson {
   online: number;
   /** Cuándo se conectó o desconectó por última vez (ms). */
   since: number;
+  /** Lo que toca, si entró como músico. */
+  instrument?: Instrument | null;
+}
+
+/** Alguien pidió un instrumento que ya tiene otro. */
+export interface ChatClaim {
+  id: string;
+  device: string;
+  instrument: Instrument;
+  holder: string;
+  at: number;
 }
 
 /** Un mensaje: de la consola (`from` null) a un teléfono o a todos (`to` null), o de un teléfono a la consola. */
@@ -218,6 +253,7 @@ export interface ChatNote {
 export interface ConsoleChat {
   people: ChatPerson[];
   notes: ChatNote[];
+  claims?: ChatClaim[];
 }
 
 /** Hasta cuántas respuestas puede ofrecer un mensaje, y de qué largo (como en chat.rs). */

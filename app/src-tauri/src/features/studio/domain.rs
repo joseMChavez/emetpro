@@ -171,6 +171,92 @@ pub struct MediaSong {
     /// Suena la pista sin voz en lugar de la original.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub voiceless: bool,
+    /// La pista separada en partes (voz, batería, bajo y resto), sacadas de `audio` (studio/separate). Con partes,
+    /// la mezcla (`mix`) reemplaza a «con voz / sin voz»: `instrumental` y `voiceless` quedan para las canciones
+    /// separadas antes de la 0.13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stems: Option<Stems>,
+    /// Cómo suena cada parte (si hay partes). None = todas normales: suena la pista original.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<Mix>,
+}
+
+/// Las partes de una pista (htdemucs): duran lo mismo que la original y sirven los mismos tiempos. El resto es lo que
+/// el separador no reconoce como voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. Con todo normal suena
+/// la pista original, no la suma.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stems {
+    pub vocals: AudioTrack,
+    pub drums: AudioTrack,
+    pub bass: AudioTrack,
+    pub other: AudioTrack,
+    /// Cuánto se sube la mezcla (dB) cuando la voz está quitada o baja: sin voz, una canción en la que la voz era lo
+    /// principal queda muy baja (D-029). Se mide al separar.
+    #[serde(default)]
+    pub voice_off_db: f32,
+    #[serde(default)]
+    pub voice_low_db: f32,
+}
+
+impl Stems {
+    pub fn tracks(&self) -> [&AudioTrack; 4] {
+        [&self.vocals, &self.drums, &self.bass, &self.other]
+    }
+
+    pub fn tracks_mut(&mut self) -> [&mut AudioTrack; 4] {
+        [&mut self.vocals, &mut self.drums, &mut self.bass, &mut self.other]
+    }
+}
+
+/// Cómo suena una parte. Tres niveles y no un deslizador: se cambia de un toque en el culto, también desde el
+/// teléfono, y cada combinación se puede guardar ya mezclada.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    #[default]
+    Normal,
+    /// Unos 9 dB menos: se oye de fondo (la voz guía bajita, la batería suave).
+    Low,
+    /// Quitada: la toca alguien en vivo.
+    Off,
+}
+
+impl Level {
+    pub fn gain(self) -> f32 {
+        match self {
+            Level::Normal => 1.0,
+            Level::Low => LOW_GAIN,
+            Level::Off => 0.0,
+        }
+    }
+}
+
+/// −9 dB.
+pub const LOW_GAIN: f32 = 0.355;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Mix {
+    pub vocals: Level,
+    pub drums: Level,
+    pub bass: Level,
+    pub other: Level,
+}
+
+impl Mix {
+    /// En el orden de `Stems::tracks`.
+    pub fn levels(&self) -> [Level; 4] {
+        [self.vocals, self.drums, self.bass, self.other]
+    }
+
+    pub fn is_original(&self) -> bool {
+        self.levels().iter().all(|l| *l == Level::Normal)
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.levels().iter().all(|l| *l == Level::Off)
+    }
 }
 
 /// Tonalidad: la tónica en semitonos desde Do (0 = Do, 7 = Sol, 11 = Si) y si es menor.
@@ -213,6 +299,10 @@ pub enum IssueCode {
     InvalidKey,
     /// Se eligió sonar sin voz, pero no hay pista sin voz.
     InstrumentalMissing,
+    /// Una mezcla con partes quitadas o bajas, pero la canción no tiene las partes.
+    StemsMissing,
+    /// Todas las partes quitadas: no sonaría nada.
+    SilentMix,
     MissingId,
     DuplicateId,
     EmptyOrder,
@@ -334,6 +424,12 @@ impl MediaSong {
             }
             if self.voiceless && self.instrumental.is_none() {
                 issues.add(IssueCode::InstrumentalMissing, Location::default());
+            }
+            if self.mix.is_some_and(|m| !m.is_original()) && self.stems.is_none() {
+                issues.add(IssueCode::StemsMissing, Location::default());
+            }
+            if self.mix.is_some_and(|m| m.is_silent()) {
+                issues.add(IssueCode::SilentMix, Location::default());
             }
         }
         // En directo los tiempos no se usan: se conservan tal cual por si vuelve a la pista, y se revisan entonces.
@@ -609,6 +705,8 @@ mod tests {
             key: None,
             instrumental: None,
             voiceless: false,
+            stems: None,
+            mix: None,
         }
     }
 
@@ -722,6 +820,24 @@ mod tests {
         assert_eq!(back.key, Some(MusicalKey { tonic: 7, minor: false }));
         song.key = Some(MusicalKey { tonic: 12, minor: true });
         assert_eq!(codes(&song), vec![IssueCode::InvalidKey]);
+    }
+
+    #[test]
+    fn la_mezcla_necesita_las_partes_y_algo_que_suene() {
+        let mut song = sample();
+        song.mix = Some(Mix::default());
+        // Todo normal: suena la original, no hacen falta partes.
+        assert_eq!(codes(&song), vec![]);
+        song.mix = Some(Mix { drums: Level::Off, ..Mix::default() });
+        assert_eq!(codes(&song), vec![IssueCode::StemsMissing]);
+        let track = |n: &str| AudioTrack { path: format!("/p/{n}.flac"), name: n.into(), duration_ms: 125_000 };
+        song.stems = Some(Stems { vocals: track("voz"), drums: track("bateria"), bass: track("bajo"), other: track("resto"), voice_off_db: 0.0, voice_low_db: 0.0 });
+        assert_eq!(codes(&song), vec![]);
+        song.mix = Some(Mix { vocals: Level::Off, drums: Level::Off, bass: Level::Off, other: Level::Off });
+        assert_eq!(codes(&song), vec![IssueCode::SilentMix]);
+        // Lo que guarda la interfaz: solo las partes que no son normales.
+        let mix: Mix = serde_json::from_str(r#"{"vocals":"low"}"#).unwrap();
+        assert_eq!(mix, Mix { vocals: Level::Low, ..Mix::default() });
     }
 
     #[test]

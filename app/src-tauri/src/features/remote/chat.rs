@@ -5,6 +5,9 @@
 // Cada teléfono se presenta con un nombre y un identificador propio que guarda él mismo: así, si se bloquea
 // y se reconecta, sigue siendo la misma persona y le vuelve a salir lo que tenía pendiente.
 // Todo vive en memoria mientras el control remoto está encendido; al apagarlo se olvida.
+//
+// Remoto del músico (D-032): cada teléfono puede decir qué instrumento toca. Batería, piano y bajo solo los toca
+// uno; si otro pide uno ocupado, decide la consola.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,42 @@ pub struct Person {
     pub online: u32,
     /// Cuándo se conectó o desconectó por última vez (ms desde 1970).
     pub since: u64,
+    /// Lo que toca, si entró como músico. Se conserva al desconectarse (vuelve igual); lo libera la consola.
+    pub instrument: Option<Instrument>,
+}
+
+/// Lo que toca un músico.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Instrument {
+    Drums,
+    Bass,
+    Piano,
+    Keys,
+    AcousticGuitar,
+    ElectricGuitar,
+    Vocals,
+    Winds,
+    Other,
+}
+
+impl Instrument {
+    /// Solo uno a la vez: dos baterías o dos pianos no se reparten la parte.
+    pub fn unique(self) -> bool {
+        matches!(self, Instrument::Drums | Instrument::Bass | Instrument::Piano)
+    }
+}
+
+/// Alguien pidió un instrumento que ya tiene otro: lo decide la consola.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Claim {
+    pub id: String,
+    pub device: String,
+    pub instrument: Instrument,
+    /// Quién lo tiene ahora.
+    pub holder: String,
+    pub at: u64,
 }
 
 /// Un mensaje. De la consola (`from` vacío) a un teléfono o a todos (`to` vacío); o de un teléfono a la consola.
@@ -70,6 +109,8 @@ pub enum PhoneMessage {
     Reply { id: String, reply: Option<usize> },
     /// Una frase para la consola.
     Say { text: String },
+    /// Entra como músico con ese instrumento (o deja de serlo, con null).
+    Play { instrument: Option<Instrument> },
 }
 
 impl PhoneMessage {
@@ -79,6 +120,7 @@ impl PhoneMessage {
             PhoneMessage::Hello { device, name } => is_device(device) && clean(name, MAX_NAME).is_some(),
             PhoneMessage::Seen { id } | PhoneMessage::Reply { id, .. } => !id.is_empty() && id.len() <= MAX_DEVICE,
             PhoneMessage::Say { text } => clean(text, MAX_TEXT).is_some(),
+            PhoneMessage::Play { .. } => true,
         };
         valid.then_some(message)
     }
@@ -106,6 +148,7 @@ pub struct Chat {
     notes: Vec<Note>,
     /// Las frases que el teléfono ofrece para mandar a la consola (las elige la consola, en su idioma).
     phrases: Vec<String>,
+    claims: Vec<Claim>,
     next: u64,
 }
 
@@ -129,7 +172,7 @@ impl Chat {
                     person.since = at;
                 }
             }
-            None => self.people.push(Person { device: device.to_string(), name, online: 1, since: at }),
+            None => self.people.push(Person { device: device.to_string(), name, online: 1, since: at, instrument: None }),
         }
         true
     }
@@ -225,6 +268,66 @@ impl Chat {
         }
     }
 
+    /// El teléfono `device` dice qué toca (None: deja de ser músico). Si es único y lo tiene otro, queda pedido
+    /// y lo decide la consola. Devuelve si cambió algo.
+    pub fn play(&mut self, device: &str, instrument: Option<Instrument>, at: u64) -> bool {
+        if !self.people.iter().any(|p| p.device == device) {
+            return false;
+        }
+        // Lo que había pedido antes deja de valer.
+        let before = self.claims.len();
+        self.claims.retain(|c| c.device != device);
+        let mut changed = before != self.claims.len();
+        let holder = instrument
+            .filter(|i| i.unique())
+            .and_then(|i| self.people.iter().find(|p| p.device != device && p.instrument == Some(i)))
+            .map(|p| p.device.clone());
+        if let (Some(instrument), Some(holder)) = (instrument, holder) {
+            let id = self.id();
+            self.claims.push(Claim { id, device: device.to_string(), instrument, holder, at });
+            return true;
+        }
+        let person = self.people.iter_mut().find(|p| p.device == device).unwrap();
+        if person.instrument != instrument {
+            person.instrument = instrument;
+            changed = true;
+        }
+        changed
+    }
+
+    /// La consola decide un instrumento pedido: si lo da, quien lo tenía se queda sin instrumento.
+    pub fn decide(&mut self, id: &str, grant: bool) -> bool {
+        let Some(i) = self.claims.iter().position(|c| c.id == id) else { return false };
+        let claim = self.claims.remove(i);
+        if grant {
+            for person in &mut self.people {
+                if person.instrument == Some(claim.instrument) {
+                    person.instrument = None;
+                }
+                if person.device == claim.device {
+                    person.instrument = Some(claim.instrument);
+                }
+            }
+            // Otros que pedían lo mismo, ahora a quien lo tiene.
+            for other in self.claims.iter_mut().filter(|c| c.instrument == claim.instrument) {
+                other.holder = claim.device.clone();
+            }
+        }
+        true
+    }
+
+    /// La consola deja libre el instrumento de `device` (se fue, o ya no toca).
+    pub fn release(&mut self, device: &str) -> bool {
+        match self.people.iter_mut().find(|p| p.device == device && p.instrument.is_some()) {
+            Some(person) => {
+                person.instrument = None;
+                self.claims.retain(|c| c.holder != device);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn set_phrases(&mut self, phrases: &[String]) -> bool {
         let phrases: Vec<String> = phrases.iter().filter_map(|p| clean(p, MAX_TEXT)).take(MAX_PHRASES).collect();
         if phrases == self.phrases {
@@ -238,16 +341,28 @@ impl Chat {
     pub fn reset(&mut self) {
         self.people.clear();
         self.notes.clear();
+        self.claims.clear();
     }
 
     /// Todo, para la consola.
     pub fn console_view(&self) -> serde_json::Value {
-        json!({ "people": self.people, "notes": self.notes })
+        json!({ "people": self.people, "notes": self.notes, "claims": self.claims })
     }
 
-    /// Lo que ve el teléfono `device`: su nombre, lo que tiene pendiente de responder y sus últimas frases.
+    /// Lo que ve el teléfono `device`: su nombre, lo que tiene pendiente de responder, sus últimas frases y, para el
+    /// remoto del músico, su instrumento, el que pidió y quién tiene los únicos (solo los nombres: nunca el
+    /// identificador de otro teléfono).
     pub fn phone_view(&self, device: &str) -> String {
-        let name = self.people.iter().find(|p| p.device == device).map(|p| p.name.as_str());
+        let me = self.people.iter().find(|p| p.device == device);
+        let name = me.map(|p| p.name.as_str());
+        let instrument = me.and_then(|p| p.instrument);
+        let claim = self.claims.iter().find(|c| c.device == device).map(|c| c.instrument);
+        let taken: Vec<_> = self
+            .people
+            .iter()
+            .filter(|p| p.device != device)
+            .filter_map(|p| p.instrument.filter(|i| i.unique()).map(|i| json!({ "instrument": i, "name": p.name })))
+            .collect();
         let pending: Vec<_> = self
             .notes
             .iter()
@@ -262,7 +377,11 @@ impl Chat {
             .take(MINE_SHOWN)
             .map(|n| json!({ "id": n.id, "text": n.text, "at": n.at, "read": n.closed }))
             .collect();
-        json!({ "type": "chat", "chat": { "name": name, "pending": pending, "mine": mine, "phrases": self.phrases } }).to_string()
+        json!({
+            "type": "chat",
+            "chat": { "name": name, "pending": pending, "mine": mine, "phrases": self.phrases, "instrument": instrument, "claim": claim, "taken": taken }
+        })
+        .to_string()
     }
 }
 
@@ -389,6 +508,51 @@ mod tests {
         assert_eq!(chat.notes.len(), MAX_NOTES);
         // Los cerrados se olvidan antes que uno que sigue esperando respuesta.
         assert!(chat.notes.iter().any(|n| n.id == first));
+    }
+
+    #[test]
+    fn musicos_y_sus_instrumentos() {
+        let mut chat = chat();
+        assert_eq!(PhoneMessage::parse(r#"{"type":"play","instrument":"acousticGuitar"}"#), Some(PhoneMessage::Play { instrument: Some(Instrument::AcousticGuitar) }));
+        assert_eq!(PhoneMessage::parse(r#"{"type":"play","instrument":null}"#), Some(PhoneMessage::Play { instrument: None }));
+        assert_eq!(PhoneMessage::parse(r#"{"type":"play","instrument":"theremin"}"#), None);
+        assert!(chat.play(ANA, Some(Instrument::Piano), 2));
+        assert!(!chat.play(ANA, Some(Instrument::Piano), 2));
+        // Guitarras puede haber varias.
+        assert!(chat.play(LUIS, Some(Instrument::ElectricGuitar), 3));
+        assert!(chat.hello(None, "pedro-9999", "Pedro", 3));
+        assert!(chat.play("pedro-9999", Some(Instrument::ElectricGuitar), 3));
+        // El piano lo tiene Ana: Luis lo pide, y lo decide la consola. Mientras, sigue con su guitarra.
+        assert!(chat.play(LUIS, Some(Instrument::Piano), 4));
+        assert_eq!(chat.claims.len(), 1);
+        assert_eq!(chat.people[0].instrument, Some(Instrument::ElectricGuitar));
+        let view: serde_json::Value = serde_json::from_str(&chat.phone_view(LUIS)).unwrap();
+        assert_eq!(view["chat"]["claim"], "piano");
+        assert_eq!(view["chat"]["taken"], json!([{ "instrument": "piano", "name": "Ana" }]));
+        assert!(!chat.phone_view(LUIS).contains(ANA), "nunca el identificador de otro");
+        // Pedirlo otra vez reemplaza lo pedido; la consola se lo da: Ana se queda sin instrumento.
+        assert!(chat.play(LUIS, Some(Instrument::Piano), 5));
+        assert_eq!(chat.claims.len(), 1);
+        let id = chat.claims[0].id.clone();
+        assert!(chat.decide(&id, true));
+        assert!(!chat.decide(&id, true));
+        assert_eq!((chat.people[0].instrument, chat.people[1].instrument), (Some(Instrument::Piano), None));
+        // Si no se lo da, sigue quien lo tenía.
+        assert!(chat.play(ANA, Some(Instrument::Piano), 6));
+        let id = chat.claims[0].id.clone();
+        assert!(chat.decide(&id, false));
+        assert_eq!((chat.people[0].instrument, chat.people[1].instrument), (Some(Instrument::Piano), None));
+        // Desconectado sigue con su instrumento hasta que la consola lo libera.
+        chat.leave(LUIS, 7);
+        assert_eq!(chat.people[0].instrument, Some(Instrument::Piano));
+        assert!(chat.release(LUIS));
+        assert!(!chat.release(LUIS));
+        assert!(chat.play(ANA, Some(Instrument::Piano), 8));
+        assert_eq!(chat.people[1].instrument, Some(Instrument::Piano));
+        assert!(chat.play(ANA, None, 9));
+        assert_eq!(chat.people[1].instrument, None);
+        // Uno que no se presentó no puede tocar.
+        assert!(!chat.play("nadie-123", Some(Instrument::Drums), 9));
     }
 
     #[test]
