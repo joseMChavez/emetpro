@@ -17,6 +17,9 @@ import { behind as studioBehind, behindStatus, canMix as studioCanMix, nextSecti
 import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
 import { songVoices } from "$lib/features/studio/voices";
+import { chordsFor } from "$lib/features/studio/chordchart";
+import type { MediaSong } from "$lib/platform";
+import type { RemoteChords } from "./protocol";
 import { layerKey } from "./board";
 
 const MAX_ITEMS = 6;
@@ -254,6 +257,27 @@ function canvasOf(content: OutputContent, description: string): RemoteCanvas | n
 
 /** Lo que verán los teléfonos. `description` es el texto de la consola para lo que el teléfono no sabe contar. */
 /** La canción de Media Studio en pantalla, para el teléfono: la pista y sus secciones. */
+/**
+ * Mientras suena una canción, se vuelve a publicar cada tanto con la posición al día. El teléfono cuenta desde que
+ * recibe el estado: uno que se conecta (o se reconecta) un rato después de la última publicación creía que la pista
+ * iba atrasada, y los avisos de entrada y los acordes quedaban fuera de tiempo.
+ */
+const REFRESH_MS = 2000;
+const refresh = $state({ tick: 0 });
+setInterval(() => {
+  if (studioPlayer.playing) refresh.tick++;
+}, REFRESH_MS);
+
+/** Los acordes de la última canción publicada: se calculan una vez por canción (cambia al guardarla). */
+let chordCache: { song: MediaSong; chords: RemoteChords | null } | null = null;
+function chordsOf(song: MediaSong): RemoteChords | null {
+  if (chordCache?.song !== song) {
+    const duration = song.mode === "track" && song.audio ? song.audio.durationMs : null;
+    chordCache = { song, chords: chordsFor(song, duration) };
+  }
+  return chordCache.chords;
+}
+
 function studioOf(): RemoteStudio | null {
   const song = studioOnScreen.song;
   const background = behindStatus();
@@ -267,6 +291,7 @@ function studioOf(): RemoteStudio | null {
   // Por dónde va la pista: se publica al reproducir, pausar o saltar (`epoch`), no en cada cuadro; el teléfono
   // cuenta el resto con su reloj.
   void studioPlayer.epoch;
+  void refresh.tick;
   const ms = untrack(() => Math.round(studioPlayer.now()));
   return {
     playing: song.mode === "track" && studioTrackReady() ? studioPlayer.playing : null,
@@ -281,6 +306,7 @@ function studioOf(): RemoteStudio | null {
     ms,
     activity: studioCanMix() ? studioOnScreen.activity : null,
     voices: song.mode === "track" && song.audio ? songVoices(song, song.audio.durationMs) : null,
+    chords: chordsOf(song),
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];
