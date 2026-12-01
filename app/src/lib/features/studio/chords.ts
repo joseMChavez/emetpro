@@ -6,8 +6,8 @@
 // probable, con un coste por cambiar, para que no salte de acorde en cada tramo (un paso o una nota de la melodía
 // no son un acorde nuevo). Lo mejor es pasarle la parte «Resto» con el bajo (sin voz ni batería), si la canción
 // está separada.
-import type { MusicalKey } from "$lib/platform";
-import { fft } from "./key";
+import type { ChordLine, ChordMark, MediaSong, MusicalKey } from "$lib/platform";
+import { chordSymbol, fft } from "./key";
 
 const FRAME = 4096;
 const HOP = 2048;
@@ -205,4 +205,100 @@ export function detectChords(
 function sameState(chord: Chord | null, state: number): boolean {
   if (state === NONE) return chord === null;
   return chord !== null && chord.root === CHORDS[state].root && chord.minor === CHORDS[state].minor;
+}
+
+// ---- Sobre la letra ----
+
+/** Un acorde detectado más corto que esto es de paso: no se escribe. */
+const MIN_CHORD_MS = 600;
+/** Un cambio un poco antes de una palabra se escribe en esa palabra (se suele cambiar justo antes de cantarla). */
+const EARLY_MS = 250;
+/** Una sección sin letra (una intro) lleva como mucho tantos acordes. */
+const MAX_INSTRUMENTAL = 16;
+
+const symbol = (c: Chord) => chordSymbol({ tonic: c.root, minor: c.minor });
+
+/** Los cambios de acorde entre dos momentos (el que suena al empezar, y los siguientes). */
+function changes(segments: ChordSegment[], from: number, to: number): { ms: number; chord: string }[] {
+  const out: { ms: number; chord: string }[] = [];
+  for (const s of segments) {
+    if (!s.chord || s.endMs <= from || s.startMs >= to) continue;
+    const ms = Math.max(s.startMs, from);
+    if (Math.min(s.endMs, to) - ms < MIN_CHORD_MS && s.startMs > from) continue;
+    const chord = symbol(s.chord);
+    if (out.at(-1)?.chord !== chord) out.push({ ms, chord });
+  }
+  return out;
+}
+
+/**
+ * Los acordes detectados, puestos sobre la letra: en cada sección, la primera aparición con tiempos propios dice
+ * cuándo suena cada palabra (por palabra si se marcó; si no, repartiendo la línea por letras). Cada cambio de acorde
+ * va a la palabra que suena en ese momento. Una sección sin letra recibe una línea solo de acordes.
+ */
+export function placeChords(song: MediaSong, segments: ChordSegment[], durationMs: number): Map<string, ChordLine[]> {
+  const out = new Map<string, ChordLine[]>();
+  const timed = song.order.filter((e) => e.timing);
+  for (const section of song.sections) {
+    const entry = timed.find((e) => e.section === section.id);
+    if (!entry?.timing) continue;
+    const from = entry.timing.startMs;
+    const after = timed.slice(timed.indexOf(entry) + 1).find((e) => (e.timing?.startMs ?? -1) > from);
+    const to = after?.timing?.startMs ?? durationMs;
+    const found = changes(segments, from, to);
+    if (found.length === 0) continue;
+
+    if (section.slides.length === 0) {
+      out.set(section.id, [{ before: 0, marks: found.slice(0, MAX_INSTRUMENTAL).map((c, i) => ({ word: i, chord: c.chord })) }]);
+      continue;
+    }
+
+    // Cuándo empieza cada palabra de la sección.
+    const lineStarts: { line: number; text: string; start: number | null; words: number[] }[] = [];
+    let index = 0;
+    section.slides.forEach((slide, si) => {
+      const cue = entry.timing!.slides.find((c) => c.slide === slide.id);
+      const nextCue = section.slides.slice(si + 1).map((s) => entry.timing!.slides.find((c) => c.slide === s.id)).find(Boolean);
+      const slideEnd = nextCue?.startMs ?? to;
+      slide.lines.forEach((text, li) => {
+        const lc = cue?.lines?.[li];
+        // Sin tiempo propio, la línea se reparte por igual dentro de su diapositiva.
+        const start = lc?.startMs ?? (cue ? cue.startMs + ((slideEnd - cue.startMs) * li) / slide.lines.length : null);
+        lineStarts.push({ line: index++, text, start, words: lc?.words ?? [] });
+      });
+    });
+    const wordTimes: { line: number; word: number; ms: number }[] = [];
+    lineStarts.forEach((l, i) => {
+      if (l.start === null) return;
+      const end = lineStarts.slice(i + 1).find((n) => n.start !== null)?.start ?? to;
+      const ws = [...l.text.matchAll(/\S+/g)];
+      ws.forEach((m, w) => {
+        const ms = l.words[w] ?? l.start! + ((end - l.start!) * (m.index ?? 0)) / Math.max(1, l.text.length);
+        wordTimes.push({ line: l.line, word: w, ms });
+      });
+    });
+    if (wordTimes.length === 0) continue;
+
+    const byLine = new Map<number, ChordMark[]>();
+    const intro: ChordMark[] = [];
+    for (const c of found) {
+      // Antes de la primera palabra: una línea solo de acordes delante de la letra.
+      if (c.ms < wordTimes[0].ms - EARLY_MS) {
+        intro.push({ word: intro.length, chord: c.chord });
+        continue;
+      }
+      const at = [...wordTimes].reverse().find((w) => w.ms <= c.ms + EARLY_MS) ?? wordTimes[0];
+      const marks = byLine.get(at.line) ?? [];
+      // Dos cambios en la misma palabra: queda el último, el que se oye.
+      const same = marks.findIndex((m) => m.word === at.word);
+      if (same >= 0) marks[same] = { word: at.word, chord: c.chord };
+      else marks.push({ word: at.word, chord: c.chord });
+      byLine.set(at.line, marks);
+    }
+    const lines: ChordLine[] = [];
+    if (intro.length) lines.push({ before: 0, marks: intro.slice(0, MAX_INSTRUMENTAL) });
+    for (const [line, marks] of [...byLine].sort((a, b) => a[0] - b[0])) lines.push({ line, marks });
+    out.set(section.id, lines);
+  }
+  return out;
 }

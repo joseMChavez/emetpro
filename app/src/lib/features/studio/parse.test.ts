@@ -102,3 +102,14 @@ describe("letra sin encabezados", () => {
     expect(parseLyrics("  \n\n ", ids())).toEqual({ sections: [], order: [] });
   });
 });
+
+describe("letra pegada con acordes", () => {
+  it("los acordes van a la sección y la letra queda limpia", () => {
+    const text = "Intro\nG  D  Em  C\n\nEstrofa\nG          D\nSublime gracia del Señor\n\nCoro\n[C]Gloria a [G]Dios";
+    const { sections } = parseLyrics(text, ids());
+    expect(sections.map((s) => s.slides.map((x) => x.lines))).toEqual([[], [["Sublime gracia del Señor"]], [["Gloria a Dios"]]]);
+    expect(sections[0].chords).toEqual([{ before: 0, marks: ["G", "D", "Em", "C"].map((chord, word) => ({ word, chord })) }]);
+    expect(sections[1].chords).toEqual([{ line: 0, marks: [{ word: 0, chord: "G" }, { word: 1, chord: "D" }] }]);
+    expect(sections[2].chords).toEqual([{ line: 0, marks: [{ word: 0, chord: "C" }, { word: 2, chord: "G" }] }]);
+  });
+});

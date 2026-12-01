@@ -85,6 +85,30 @@ pub struct SongSection {
     /// Fondo propio de la sección (un coro más luminoso); None = el de la canción.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Acordes, para los músicos (D-036). La letra de las diapositivas no los lleva: la pantalla no los muestra.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chords: Vec<ChordLine>,
+}
+
+/// Un acorde sobre la palabra `word` de una línea (= su número de palabras: al final).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChordMark {
+    pub word: u32,
+    pub chord: String,
+}
+
+/// Los acordes de la línea de letra `line` (contando las de toda la sección) o, con `before`, una línea solo de
+/// acordes antes de esa línea (una intro, un interludio).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChordLine {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u32>,
+    #[serde(default)]
+    pub marks: Vec<ChordMark>,
 }
 
 /// Una línea dentro de la pista. `words[i]` es el comienzo de la palabra i de la línea (cada tramo sin espacios,
@@ -149,6 +173,10 @@ pub const FIXED_VOICES: [&str; 4] = ["all", "lead", "choir", "solo"];
 const MAX_VOICES: usize = 20;
 const MAX_VOICE_NAME: usize = 40;
 const MAX_SINGERS: usize = 24;
+/// Límites de los acordes: los pone el servidor, la interfaz puede mandar cualquier cosa.
+const MAX_CHORD_LINES: usize = 400;
+const MAX_CHORD_MARKS: usize = 32;
+const MAX_CHORD_CHARS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -446,6 +474,28 @@ impl MediaSong {
         }
     }
 
+    /// Deja los acordes en orden antes de guardar: cada línea apunta a una línea de letra que existe (o es solo de
+    /// acordes), sin acordes vacíos ni demasiado largos, y con límites de cantidad.
+    pub fn tidy_chords(&mut self) {
+        for section in &mut self.sections {
+            let lines = section.slides.iter().map(|s| s.lines.len()).sum::<usize>() as u32;
+            section.chords.retain_mut(|c| {
+                let ok = match (c.line, c.before) {
+                    (Some(line), None) => line < lines,
+                    (None, Some(before)) => before <= lines,
+                    _ => false,
+                };
+                c.marks.retain_mut(|m| {
+                    m.chord = m.chord.trim().chars().take(MAX_CHORD_CHARS).collect();
+                    !m.chord.is_empty() && m.word <= 200
+                });
+                c.marks.truncate(MAX_CHORD_MARKS);
+                ok && !c.marks.is_empty()
+            });
+            section.chords.truncate(MAX_CHORD_LINES);
+        }
+    }
+
     pub fn section(&self, id: &str) -> Option<&SongSection> {
         self.sections.iter().find(|s| s.id == id)
     }
@@ -711,7 +761,7 @@ mod tests {
     }
 
     fn section(id: &str, kind: SectionKind, slides: Vec<SongSlide>) -> SongSection {
-        SongSection { id: id.into(), kind, label: String::new(), slides, background: None }
+        SongSection { id: id.into(), kind, label: String::new(), slides, background: None, chords: Vec::new() }
     }
 
     fn entry(id: &str, section: &str, timing: Option<Timing>) -> OrderEntry {
@@ -1054,5 +1104,40 @@ mod tests {
         assert_eq!(back["order"][0]["timing"]["slides"][0]["lines"][0]["words"][1], 400);
         let issue = serde_json::to_value(Issue { code: IssueCode::UntimedSlide, severity: Severity::Warning, at: at_entry("e") }).unwrap();
         assert_eq!(issue, serde_json::json!({"code": "untimedSlide", "severity": "warning", "at": {"entry": "e"}}));
+    }
+
+    #[test]
+    fn los_acordes_se_ordenan_al_guardar() {
+        let mut song = sample();
+        let mark = |word: u32, chord: &str| ChordMark { word, chord: chord.into() };
+        let coro = song.sections.iter_mut().find(|s| s.id == "coro").unwrap();
+        coro.chords = vec![
+            ChordLine { line: Some(0), before: None, marks: vec![mark(0, " G "), mark(1, "")] },
+            // El coro tiene 3 líneas: la 7 no existe.
+            ChordLine { line: Some(7), before: None, marks: vec![mark(0, "D")] },
+            ChordLine { line: None, before: Some(3), marks: vec![mark(0, "Esto es demasiado largo para un acorde")] },
+            ChordLine { line: Some(1), before: Some(1), marks: vec![mark(0, "C")] },
+            ChordLine { line: Some(2), before: None, marks: (0..40).map(|w| mark(w, "A")).collect() },
+        ];
+        song.tidy_chords();
+        let coro = song.sections.iter().find(|s| s.id == "coro").unwrap();
+        assert_eq!(coro.chords.len(), 3);
+        assert_eq!(coro.chords[0].marks, vec![mark(0, "G")]);
+        assert_eq!(coro.chords[1].marks[0].chord.chars().count(), 16);
+        assert_eq!(coro.chords[2].marks.len(), 32);
+    }
+
+    #[test]
+    fn los_acordes_se_guardan_y_se_leen() {
+        let json = r#"{"id":"c","kind":"chorus","label":"","slides":[{"id":"a","lines":["Gloria a Dios"]}],
+            "chords":[{"before":0,"marks":[{"word":0,"chord":"G"}]},{"line":0,"marks":[{"word":2,"chord":"D/F♯"}]}]}"#;
+        let section: SongSection = serde_json::from_str(json).unwrap();
+        assert_eq!(section.chords[1].line, Some(0));
+        assert_eq!(section.chords[1].marks[0].chord, "D/F♯");
+        let back = serde_json::to_value(&section).unwrap();
+        assert_eq!(back["chords"][0], serde_json::json!({ "before": 0, "marks": [{ "word": 0, "chord": "G" }] }));
+        // Sin acordes no se escribe el campo: las canciones de antes quedan igual.
+        let plain: SongSection = serde_json::from_str(r#"{"id":"v","kind":"verse","slides":[]}"#).unwrap();
+        assert!(serde_json::to_value(&plain).unwrap().get("chords").is_none());
     }
 }

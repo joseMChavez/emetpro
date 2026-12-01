@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detectChords, diatonic, type Chord, type ChordSegment } from "./chords";
+import { detectChords, diatonic, placeChords, type Chord, type ChordSegment } from "./chords";
+import type { MediaSong } from "$lib/platform";
 import { ANALYSIS_RATE } from "./key";
 
 const RATE = ANALYSIS_RATE;
@@ -140,5 +141,43 @@ describe("acordes de la pista", () => {
   it("el silencio no tiene acorde", () => {
     const found = detectChords(new Float32Array(RATE * 3), RATE);
     expect(found).toEqual([{ startMs: 0, endMs: 3000, chord: null }]);
+  });
+
+  it("pone cada cambio de acorde sobre la palabra que suena", () => {
+    const song = {
+      sections: [
+        { id: "intro", kind: "intro", label: "", slides: [] },
+        { id: "v", kind: "verse", label: "", slides: [{ id: "v1", lines: ["Sublime gracia del Señor", "que a un infeliz salvó"] }] },
+        { id: "c", kind: "chorus", label: "", slides: [{ id: "c1", lines: ["Gloria a Dios"] }] },
+      ],
+      order: [
+        { id: "e0", section: "intro", timing: { startMs: 0, slides: [] } },
+        // Estrofa marcada por palabra.
+        { id: "e1", section: "v", timing: { startMs: 8000, slides: [{ slide: "v1", startMs: 9000, lines: [
+          { startMs: 9000, words: [9000, 10000, 11000, 11500] },
+          { startMs: 13000, words: [13000, 13500, 14000, 14500] },
+        ] }] } },
+        // Coro sincronizado solo por diapositiva: la línea se reparte por letras.
+        { id: "e2", section: "c", timing: { startMs: 17000, slides: [{ slide: "c1", startMs: 17000 }] } },
+        // La segunda vez del coro no cuenta: la primera ya dice dónde va cada acorde.
+        { id: "e3", section: "c", timing: { startMs: 30000, slides: [{ slide: "c1", startMs: 30000 }] } },
+      ],
+    } as unknown as MediaSong;
+    const seg = (startMs: number, endMs: number, root: number, minor = false): ChordSegment => ({ startMs, endMs, chord: { root, minor } });
+    const segments = [
+      seg(0, 4000, 7), seg(4000, 9900, 2), // intro: G D (el D sigue al empezar la estrofa)
+      seg(9900, 11400, 7), seg(11400, 12900, 4, true), seg(12900, 13300, 0), // «gracia» G, «Señor» Em, C cortito (de paso)
+      seg(13300, 17000, 2), // D justo antes de «a» (13,5 s): va en «a», no en «que» (13 s)
+      seg(17000, 26000, 0), seg(26000, 40000, 7), // coro: C desde el principio, G en «Dios» (letra 9 de 13: 26 s)
+    ];
+    const placed = placeChords(song, segments, 40000);
+    expect(placed.get("intro")).toEqual([{ before: 0, marks: [{ word: 0, chord: "G" }, { word: 1, chord: "D" }] }]);
+    expect(placed.get("v")).toEqual([
+      { before: 0, marks: [{ word: 0, chord: "D" }] },
+      { line: 0, marks: [{ word: 1, chord: "G" }, { word: 3, chord: "Em" }] },
+      { line: 1, marks: [{ word: 1, chord: "D" }] },
+    ]);
+    // Coro de 17 a 30 s repartido por letras: «Gloria» a los 17 s, «a» a los 24 s, «Dios» a los 26 s.
+    expect(placed.get("c")).toEqual([{ line: 0, marks: [{ word: 0, chord: "C" }, { word: 2, chord: "G" }] }]);
   });
 });
