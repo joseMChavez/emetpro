@@ -29,7 +29,6 @@
   let officeMissing = $state(false);
   /** Presentación que no se pudo convertir: se ofrece descargar LibreOffice y, al terminar, se reintenta. */
   let needsOffice = $state<MediaFile | null>(null);
-  let hasPresentations = $derived(media.some((m) => m.kind === "presentation"));
 
   function prepare(file: MediaFile) {
     requested = file.path;
@@ -134,8 +133,8 @@
   {#if media.length === 0}
     <p class="muted">{t("media.empty")}</p>
   {:else}
-    <p class="muted small">{t("media.removeHint")}</p>
-    <ul>
+    <!-- Una línea por archivo; la ✕ aparece al pasar el ratón (D-034). Las ayudas, en la etiqueta de la lista. -->
+    <ul title={t("media.removeHint")}>
       {#each media as file (file.path)}
         <li class:chosen={file.path === preparedPath || (preparedPath !== null && converted[file.path] === preparedPath)}>
           <button class="item" onclick={() => prepare(file)} title={file.path}>
@@ -147,24 +146,23 @@
             {#if converting === file.path}
               <span class="kind small busy" title={t("media.convertingHint")}>{t("media.converting")}</span>
             {:else}
-              <span class="kind muted small">{t(`kind.${file.kind}`)}</span>
+              <span class="kind muted small" title={file.kind === "presentation" ? t("media.presentationNote") : undefined}>{t(`kind.${file.kind}`)}{file.kind === "presentation" ? " ?" : ""}</span>
             {/if}
           </button>
           <button class="remove" onclick={() => remove(file.path)} aria-label={t("media.remove", { name: file.name })} title={t("media.remove", { name: file.name })}>✕</button>
         </li>
       {/each}
     </ul>
-    {#if hasPresentations}<p class="muted small">{t("media.presentationNote")}</p>{/if}
   {/if}
 </div>
 
 <style>
-  .media-panel { display: flex; flex-direction: column; gap: 10px; }
+  .media-panel { display: flex; flex-direction: column; gap: var(--gap); }
   .office { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
   .office p { margin: 0; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .count { margin-left: auto; }
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   li {
     display: flex;
     align-items: stretch;
@@ -178,9 +176,9 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    padding: 6px 10px;
+    gap: 8px;
+    min-height: var(--row);
+    padding: 2px 8px;
     font: inherit;
     text-align: left;
     color: var(--text);
@@ -188,12 +186,13 @@
     border: 0;
     cursor: pointer;
   }
-  .icon { font-size: 18px; }
+  .icon { font-size: 15px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folder { margin-left: 6px; }
   .remove {
     flex: none;
-    width: 40px;
+    display: none;
+    width: var(--row);
     font: inherit;
     font-size: 15px;
     color: var(--muted);
@@ -202,6 +201,7 @@
     border-radius: 0 8px 8px 0;
     cursor: pointer;
   }
+  li:hover .remove, li:focus-within .remove { display: block; }
   .remove:hover { color: var(--live); background: var(--live-soft); }
   .busy { color: var(--accent); font-weight: 600; animation: pulse 1.2s ease-in-out infinite alternate; }
   @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MediaSong } from "$lib/platform/types";
-import { bandMix, compact, isOriginal, isSilent, levelOf, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
+import { bandMix, changedParts, compact, isOriginal, isSilent, levelOf, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
 
 describe("mezcla de las partes", () => {
   it("sin nada guardado, todo normal", () => {
@@ -60,5 +60,12 @@ describe("la banda en vivo", () => {
     expect(rebanded({ vocals: "off", drums: "off" }, song, { drums: "off" }, {})).toEqual({ vocals: "off" });
     // Se va el cantante: la voz vuelve a la guardada (quitada en esta canción).
     expect(rebanded({ vocals: "off" }, song, { vocals: "off" }, {})).toEqual({ vocals: "off" });
+  });
+});
+
+describe("resumen de la mezcla", () => {
+  it("dice qué está quitado y qué suave, en orden", () => {
+    expect(changedParts({ other: "low", vocals: "off", drums: "off" })).toEqual({ off: ["vocals", "drums"], low: ["other"] });
+    expect(changedParts(null)).toEqual({ off: [], low: [] });
   });
 });
