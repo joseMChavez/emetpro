@@ -16,6 +16,7 @@ import type { RemoteCanvas, RemoteItem, RemoteLive, RemotePlan, RemoteStatus, Re
 import { behind as studioBehind, behindStatus, canMix as studioCanMix, nextSection, onScreen as studioOnScreen, sectionsOnScreen, trackReady as studioTrackReady } from "$lib/features/studio/live.svelte";
 import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
+import { songVoices } from "$lib/features/studio/voices";
 import { layerKey } from "./board";
 
 const MAX_ITEMS = 6;
@@ -279,6 +280,7 @@ function studioOf(): RemoteStudio | null {
     next: next ? sectionName(song, next) : null,
     ms,
     activity: studioCanMix() ? studioOnScreen.activity : null,
+    voices: song.mode === "track" && song.audio ? songVoices(song, song.audio.durationMs) : null,
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];

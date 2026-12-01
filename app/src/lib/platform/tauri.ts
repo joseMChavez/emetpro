@@ -77,7 +77,7 @@ export const tauriPlatform: Platform = {
   onSeparatorProgress: (handler) => listen<SeparatorProgress>("separator-progress", (event) => handler(event.payload)),
   studioPrepare: (path, names, language, prompt, listenTo, separate) =>
     invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),
-  studioMix: (stems, mix) => invoke("plugin:studio|studio_mix", { stems, mix }),
+  studioMix: (stems, mix, gaps) => invoke("plugin:studio|studio_mix", { stems, mix, gaps: gaps ?? null }),
   studioExportStems: (stems, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { stems, title, pickerTitle }),
   studioStemActivity: (stems) => invoke("plugin:studio|studio_stem_activity", { stems }),
   onPrepareProgress: (handler) => listen<PrepareProgress>("prepare-progress", (event) => handler(event.payload)),

@@ -36,7 +36,14 @@ pub struct Person {
     pub since: u64,
     /// Lo que toca, si entró como músico. Se conserva al desconectarse (vuelve igual); lo libera la consola.
     pub instrument: Option<Instrument>,
+    /// Si canta, su papel (D-033): uno fijo («lead», «choir», «solo») o el nombre de uno propio de las canciones
+    /// («Solo de Ana»). Se conserva como el instrumento.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
 }
+
+/// Como mucho tantos caracteres en el papel de canto.
+pub const MAX_VOICE: usize = 40;
 
 /// Lo que toca un músico.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +118,8 @@ pub enum PhoneMessage {
     Say { text: String },
     /// Entra como músico con ese instrumento (o deja de serlo, con null).
     Play { instrument: Option<Instrument> },
+    /// Qué canta, si canta (null = sin decir: le toca donde suene la voz de la pista).
+    Sing { voice: Option<String> },
 }
 
 impl PhoneMessage {
@@ -121,6 +130,7 @@ impl PhoneMessage {
             PhoneMessage::Seen { id } | PhoneMessage::Reply { id, .. } => !id.is_empty() && id.len() <= MAX_DEVICE,
             PhoneMessage::Say { text } => clean(text, MAX_TEXT).is_some(),
             PhoneMessage::Play { .. } => true,
+            PhoneMessage::Sing { voice } => voice.as_deref().is_none_or(|v| clean(v, MAX_VOICE).is_some()),
         };
         valid.then_some(message)
     }
@@ -172,7 +182,7 @@ impl Chat {
                     person.since = at;
                 }
             }
-            None => self.people.push(Person { device: device.to_string(), name, online: 1, since: at, instrument: None }),
+            None => self.people.push(Person { device: device.to_string(), name, online: 1, since: at, instrument: None, voice: None }),
         }
         true
     }
@@ -295,6 +305,18 @@ impl Chat {
         changed
     }
 
+    /// Su papel de canto (D-033).
+    pub fn sing(&mut self, device: &str, voice: Option<String>) -> bool {
+        let voice = voice.and_then(|v| clean(&v, MAX_VOICE));
+        match self.people.iter_mut().find(|p| p.device == device) {
+            Some(person) if person.voice != voice => {
+                person.voice = voice;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// La consola decide un instrumento pedido: si lo da, quien lo tenía se queda sin instrumento.
     pub fn decide(&mut self, id: &str, grant: bool) -> bool {
         let Some(i) = self.claims.iter().position(|c| c.id == id) else { return false };
@@ -356,6 +378,7 @@ impl Chat {
         let me = self.people.iter().find(|p| p.device == device);
         let name = me.map(|p| p.name.as_str());
         let instrument = me.and_then(|p| p.instrument);
+        let voice = me.and_then(|p| p.voice.as_deref());
         let claim = self.claims.iter().find(|c| c.device == device).map(|c| c.instrument);
         let taken: Vec<_> = self
             .people
@@ -379,7 +402,7 @@ impl Chat {
             .collect();
         json!({
             "type": "chat",
-            "chat": { "name": name, "pending": pending, "mine": mine, "phrases": self.phrases, "instrument": instrument, "claim": claim, "taken": taken }
+            "chat": { "name": name, "pending": pending, "mine": mine, "phrases": self.phrases, "instrument": instrument, "voice": voice, "claim": claim, "taken": taken }
         })
         .to_string()
     }
@@ -508,6 +531,22 @@ mod tests {
         assert_eq!(chat.notes.len(), MAX_NOTES);
         // Los cerrados se olvidan antes que uno que sigue esperando respuesta.
         assert!(chat.notes.iter().any(|n| n.id == first));
+    }
+
+    #[test]
+    fn cantantes_y_su_papel() {
+        let mut chat = chat();
+        assert_eq!(PhoneMessage::parse(r#"{"type":"sing","voice":"choir"}"#), Some(PhoneMessage::Sing { voice: Some("choir".into()) }));
+        assert_eq!(PhoneMessage::parse(&format!(r#"{{"type":"sing","voice":"{}"}}"#, "x".repeat(MAX_VOICE + 1))), None);
+        assert!(chat.play(ANA, Some(Instrument::Vocals), 1));
+        assert!(chat.sing(ANA, Some("  Solo  de Ana ".into())));
+        assert!(!chat.sing(ANA, Some("Solo de Ana".into())));
+        let view: serde_json::Value = serde_json::from_str(&chat.phone_view(ANA)).unwrap();
+        assert_eq!(view["chat"]["voice"], "Solo de Ana");
+        let people = chat.console_view()["people"].clone();
+        assert!(people.as_array().unwrap().iter().any(|p| p["device"] == ANA && p["voice"] == "Solo de Ana"));
+        assert!(chat.sing(ANA, None));
+        assert!(!chat.sing("nadie-0000000000000000", Some("lead".into())));
     }
 
     #[test]

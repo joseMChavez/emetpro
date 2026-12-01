@@ -130,7 +130,25 @@ pub struct OrderEntry {
     pub section: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<Timing>,
+    /// Quién canta en esta aparición (D-033): papeles fijos («all» = todos al unísono, «lead», «choir», «solo») o
+    /// propios de la canción (`MediaSong::voices`). Se prepara en el ensayo. Vacío = sin decir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub singers: Vec<String>,
 }
+
+/// Un papel de canto propio de una canción («Solo de Ana», «Voces graves»), además de los fijos (D-033).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceRole {
+    pub id: String,
+    pub name: String,
+}
+
+/// Papeles fijos de canto (D-033), que no hace falta declarar en la canción.
+pub const FIXED_VOICES: [&str; 4] = ["all", "lead", "choir", "solo"];
+const MAX_VOICES: usize = 20;
+const MAX_VOICE_NAME: usize = 40;
+const MAX_SINGERS: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +197,9 @@ pub struct MediaSong {
     /// Cómo suena cada parte (si hay partes). None = todas normales: suena la pista original.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mix: Option<Mix>,
+    /// Papeles de canto propios de la canción, además de los fijos (D-033).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voices: Vec<VoiceRole>,
 }
 
 /// Las partes de una pista (htdemucs): duran lo mismo que la original y sirven los mismos tiempos. El resto es lo que
@@ -392,6 +413,39 @@ pub struct ExpandedSlide<'a> {
 }
 
 impl MediaSong {
+    /// Deja los papeles de canto en orden antes de guardar: nombres cortos y sin repetir, y en cada aparición solo
+    /// papeles que existen (al borrar un papel propio desaparece de todas).
+    pub fn tidy_voices(&mut self) {
+        let mut names: Vec<String> = Vec::new();
+        self.voices.retain_mut(|v| {
+            v.name = v.name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_VOICE_NAME).collect();
+            let key = v.name.to_lowercase();
+            let ok = !v.id.is_empty() && v.id.len() <= 64 && !v.name.is_empty() && !FIXED_VOICES.contains(&v.id.as_str()) && !names.contains(&key);
+            if ok {
+                names.push(key);
+            }
+            ok
+        });
+        self.voices.truncate(MAX_VOICES);
+        let known = |id: &str| FIXED_VOICES.contains(&id) || self.voices.iter().any(|v| v.id == id);
+        let ok: Vec<Vec<String>> = self
+            .order
+            .iter()
+            .map(|e| {
+                let mut out: Vec<String> = Vec::new();
+                for id in &e.singers {
+                    if known(id) && !out.contains(id) && out.len() < MAX_SINGERS {
+                        out.push(id.clone());
+                    }
+                }
+                out
+            })
+            .collect();
+        for (entry, singers) in self.order.iter_mut().zip(ok) {
+            entry.singers = singers;
+        }
+    }
+
     pub fn section(&self, id: &str) -> Option<&SongSection> {
         self.sections.iter().find(|s| s.id == id)
     }
@@ -661,7 +715,7 @@ mod tests {
     }
 
     fn entry(id: &str, section: &str, timing: Option<Timing>) -> OrderEntry {
-        OrderEntry { id: id.into(), section: section.into(), timing }
+        OrderEntry { id: id.into(), section: section.into(), timing, singers: vec![] }
     }
 
     fn cue(slide: &str, start_ms: u32, lines: Vec<LineCue>) -> SlideCue {
@@ -707,7 +761,28 @@ mod tests {
             voiceless: false,
             stems: None,
             mix: None,
+            voices: vec![],
         }
+    }
+
+    #[test]
+    fn papeles_de_canto_en_orden() {
+        let mut song = sample();
+        song.voices = vec![
+            VoiceRole { id: "ana".into(), name: "  Solo   de Ana ".into() },
+            VoiceRole { id: "dup".into(), name: "solo de ana".into() },
+            VoiceRole { id: "lead".into(), name: "Otra principal".into() },
+            VoiceRole { id: "x".into(), name: " ".into() },
+        ];
+        song.order[1].singers = vec!["lead".into(), "ana".into(), "dup".into(), "nadie".into(), "lead".into()];
+        song.order[2].singers = vec!["all".into()];
+        song.tidy_voices();
+        assert_eq!(song.voices, vec![VoiceRole { id: "ana".into(), name: "Solo de Ana".into() }]);
+        assert_eq!(song.order[1].singers, vec!["lead".to_string(), "ana".to_string()]);
+        assert_eq!(song.order[2].singers, vec!["all".to_string()]);
+        // Se guarda solo si hay algo.
+        let json = serde_json::to_value(&song).unwrap();
+        assert!(json["order"][0].get("singers").is_none());
     }
 
     fn codes(song: &MediaSong) -> Vec<IssueCode> {
