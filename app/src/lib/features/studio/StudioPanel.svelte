@@ -1,6 +1,7 @@
 <script lang="ts">
   // Media Studio (D-029): canciones con pista sincronizada o para interpretar en directo.
   // Clic prepara, doble clic envía a pantalla; «Editar» abre el editor en este mismo panel.
+  import { workspace } from "$lib/core/workspace.svelte";
   import { onMount } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
@@ -130,6 +131,12 @@
     confirmDelete = null;
   }
 
+  // Al crear o editar una canción, el editor ocupa todo el ancho: la vista previa sobra mientras se prepara.
+  $effect(() => {
+    workspace.focus = editing !== null;
+    return () => (workspace.focus = false);
+  });
+
   /** La canción con su menú «⋯» abierto (exportar, quitar). */
   let menuFor = $state<string | null>(null);
 </script>
@@ -194,7 +201,7 @@
 </div>
 
 <style>
-  .studio-panel { display: flex; flex-direction: column; gap: var(--gap); }
+  .studio-panel { display: flex; flex-direction: column; gap: var(--gap); container: studio / inline-size; }
   .actions { display: flex; gap: 8px; }
   .search { flex: 1; min-width: 0; }
   .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -40,6 +40,7 @@
   import ToneControl from "$lib/features/studio/ToneControl.svelte";
   import { changedParts, sameMix, songMix } from "$lib/features/studio/mix";
   import Fold from "$lib/core/Fold.svelte";
+  import { workspace } from "$lib/core/workspace.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 
   const MONITOR_POLL_MS = 2000;
@@ -706,16 +707,19 @@
     </main>
   {/if}
 
-  <main class="workspace" class:expanded hidden={view !== "projection"}>
+  <!-- Ampliado (lo elige el operador) o a todo el ancho porque un panel lo pide (el editor de una canción). -->
+  <main class="workspace" class:expanded={expanded || workspace.focus} hidden={view !== "projection"}>
     <section class="card sources" aria-labelledby="sources-title">
       <div class="card-head">
         <h2 id="sources-title">{t(sourcePanels.find((p) => p.id === tab)!.label)}</h2>
+        {#if !workspace.focus}
         <button class="btn ghost" onclick={() => setExpanded(!expanded)} title={expanded ? undefined : t("layout.expandHint")}>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d={expanded ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} />
           </svg>
           {expanded ? t("layout.collapse") : t("layout.expand")}
         </button>
+        {/if}
       </div>
       <!-- Los paneles se ocultan en vez de destruirse, para no perder la búsqueda ni el texto al cambiar de pestaña. -->
       {#each sourcePanels as panel (panel.id)}
@@ -862,7 +866,7 @@
   </main>
   </div>
 
-  {#if expanded && view === "projection"}
+  {#if expanded && !workspace.focus && view === "projection"}
     <!-- Modo ampliado: lo esencial de «Preparado» y «En pantalla» sigue a mano. -->
     <footer class="dock">
       <div class="dock-part">

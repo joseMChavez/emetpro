@@ -615,7 +615,7 @@
 <svelte:window onkeydown={onKeydown} onkeyup={onKeyup} />
 
 <form class="editor" onsubmit={(e) => { e.preventDefault(); save(); }}>
-  <div class="pair">
+  <div class="pair area-head">
     <label class="field-row">
       <span class="label">{t("studio.title")}</span>
       <!-- svelte-ignore a11y_autofocus -->
@@ -627,7 +627,7 @@
     </label>
   </div>
 
-  <fieldset class="block">
+  <fieldset class="block area-track">
     <legend class="label">{t("studio.mode")}</legend>
     <div class="segmented" role="group">
       <button type="button" aria-pressed={song.mode === "track"} onclick={() => ((song.mode = "track"), changed())}>{t("studio.mode.track")}</button>
@@ -722,7 +722,7 @@
     <BackgroundField value={song.background} inherit={t("studio.bg.inheritGeneral")} onchange={(path) => ((song.background = path), changed())} {onerror} />
   </fieldset>
 
-  <section class="block">
+  <section class="block area-text">
     <div class="row">
       <h3>{t("studio.sections")}</h3>
       <button type="button" class="btn ghost small-btn" onclick={() => (pasteOpen = !pasteOpen)}>{t("studio.pasteLyrics")}</button>
@@ -760,7 +760,7 @@
     </div>
   </section>
 
-  <section class="block">
+  <section class="block area-order">
     <h3>{t("studio.order")}</h3>
     <p class="muted small">{t("studio.orderHint")}</p>
     <ol class="order">
@@ -783,7 +783,7 @@
   </section>
 
   {#if song.mode === "track" && song.audio}
-    <section class="block" bind:this={syncBlock}>
+    <section class="block area-sync" bind:this={syncBlock}>
       <div class="row">
         <h3>{t("studio.sync")}</h3>
         <button type="button" class="btn ghost small-btn" onclick={toggleSync} aria-expanded={syncOpen}>{t(syncOpen ? "studio.syncClose" : "studio.syncOpen")}</button>
@@ -845,7 +845,7 @@
     </section>
   {/if}
 
-  <details class="block">
+  <details class="block area-rights">
     <summary class="label">{t("studio.rights")}</summary>
     <p class="muted small">{t("studio.rightsHint")}</p>
     <div class="pair">
@@ -858,7 +858,7 @@
   </details>
 
   {#if issues}
-    <div class="issues" role="status" bind:this={issuesBox}>
+    <div class="issues area-issues" role="status" bind:this={issuesBox}>
       {#if issues.length === 0}
         <p class="ok">✓ {t("studio.valid")}</p>
       {:else}
@@ -879,7 +879,8 @@
     </div>
   {/if}
 
-  <div class="row end actions">
+  <!-- Guardar siempre a mano: fijo abajo mientras se desplaza el editor. -->
+  <div class="row end actions area-actions">
     {#if confirmDiscard}<span class="small discard">{t("studio.discardConfirm")}</span>{/if}
     <button type="button" class="btn ghost" class:danger={confirmDiscard} onclick={cancel}>{t(confirmDiscard ? "studio.discard" : "studio.cancel")}</button>
     <button type="button" class="btn" onclick={validate}>{t("studio.validate")}</button>
@@ -889,6 +890,28 @@
 
 <style>
   .editor { display: flex; flex-direction: column; gap: 14px; }
+  /* La sombra del color del panel tapa el margen de abajo: lo que se desplaza no asoma por debajo de la barra. */
+  .actions { position: sticky; bottom: 0; z-index: 3; padding: 8px 0; background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 var(--pad) 0 0 var(--surface); }
+  /* Con el editor a todo el ancho (D-034): a la izquierda la pista, el tono y la mezcla; a la derecha la letra y el
+     orden; la sincronización y lo demás debajo, a lo ancho. */
+  @container studio (min-width: 900px) {
+    .editor {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      grid-template-areas: "head head" "track text" "track order" "sync sync" "rights rights" "issues issues" "actions actions";
+      grid-template-rows: auto auto 1fr;
+      gap: 14px 24px;
+      align-items: start;
+    }
+    .area-head { grid-area: head; }
+    .area-track { grid-area: track; }
+    .area-text { grid-area: text; }
+    .area-order { grid-area: order; }
+    .area-sync { grid-area: sync; }
+    .area-rights { grid-area: rights; }
+    .area-issues { grid-area: issues; }
+    .area-actions { grid-area: actions; }
+  }
   .block { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
   h3 { margin: 0; font-size: 14px; flex: 1; }
   .label { font-size: 13px; font-weight: 600; color: var(--muted); }
