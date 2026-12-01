@@ -50,29 +50,94 @@ pub fn save(targets: [&Path; 4], stems: &Stems) -> Result<(), String> {
     Ok(())
 }
 
+/// Un tramo [inicio, fin) en ms en que canta alguien en vivo: ahí la voz de la pista se quita (D-033).
+pub type Gap = (u32, u32);
+/// Cuánto tarda la voz de la pista en irse o volver en el borde de un tramo: sin cortes bruscos.
+const GAP_RAMP_MS: u64 = 150;
+
 /// Suma las partes (voz, batería, bajo y resto) con su nivel, sube lo que haga falta si la voz está quitada o baja,
-/// y limita los picos por debajo del máximo. Las partes calladas ni se leen.
-pub fn render(parts: [&Path; 4], levels: [Level; 4], compensation: VoiceCompensation) -> Result<Stereo, String> {
+/// y limita los picos por debajo del máximo. Las partes calladas ni se leen. En los tramos de `gaps` (alguien canta
+/// en vivo) la voz de la pista se quita y se compensa como si estuviera quitada; fuera de ellos suena con su nivel.
+pub fn render(parts: [&Path; 4], levels: [Level; 4], compensation: VoiceCompensation, gaps: &[Gap]) -> Result<Stereo, String> {
+    let voice = levels[0];
+    let gaps: &[Gap] = if voice == Level::Off { &[] } else { gaps };
     let mut out: Stereo = [Vec::new(), Vec::new()];
-    for (path, level) in parts.into_iter().zip(levels) {
+    let mut shape: Option<Vec<f32>> = None;
+    for (i, (path, level)) in parts.into_iter().zip(levels).enumerate() {
         let gain = level.gain();
         if gain == 0.0 {
             continue;
         }
         let part = audio::decode(path)?;
-        add(&mut out, &part, gain);
+        if i == 0 && !gaps.is_empty() {
+            let env = envelope(gaps, part[0].len().max(part[1].len()));
+            add_shaped(&mut out, &part, gain, &env);
+            shape = Some(env);
+        } else {
+            add(&mut out, &part, gain);
+        }
     }
     if out[0].is_empty() {
         return Err("todas las partes están quitadas".into());
     }
-    let boost = 10f32.powf(compensation.db(levels[0]) / 20.0);
-    if boost != 1.0 {
-        for v in out.iter_mut().flatten() {
-            *v *= boost;
+    let boost = 10f32.powf(compensation.db(voice) / 20.0);
+    match shape {
+        // Más fuerte donde la voz se quitó, como una mezcla sin voz; con su nivel en lo demás.
+        Some(env) => {
+            let gap_boost = 10f32.powf(compensation.off_db / 20.0);
+            for channel in out.iter_mut() {
+                for (n, v) in channel.iter_mut().enumerate() {
+                    let e = env.get(n).copied().unwrap_or(0.0);
+                    *v *= boost + (gap_boost - boost) * e;
+                }
+            }
         }
+        None if boost != 1.0 => {
+            for v in out.iter_mut().flatten() {
+                *v *= boost;
+            }
+        }
+        None => {}
     }
     limit(&mut out, PEAK);
     Ok(out)
+}
+
+/// 1 dentro de los tramos, 0 fuera, con rampas de GAP_RAMP_MS por fuera de cada borde.
+fn envelope(gaps: &[Gap], frames: usize) -> Vec<f32> {
+    let rate = audio::RATE as u64;
+    let at = |ms: u32| ((ms as u64 * rate / 1000) as usize).min(frames);
+    let ramp = (rate * GAP_RAMP_MS / 1000) as usize;
+    let mut env = vec![0f32; frames];
+    for &(start, end) in gaps {
+        let (a, b) = (at(start), at(end));
+        if a >= b {
+            continue;
+        }
+        env[a..b].fill(1.0);
+        for k in 1..=ramp {
+            let value = 1.0 - k as f32 / (ramp + 1) as f32;
+            if let Some(n) = a.checked_sub(k) {
+                env[n] = env[n].max(value);
+            }
+            if let Some(slot) = env.get_mut(b + k - 1) {
+                *slot = slot.max(value);
+            }
+        }
+    }
+    env
+}
+
+/// Como `add`, con la ganancia multiplicada por (1 − env) en cada instante.
+fn add_shaped(out: &mut Stereo, part: &Stereo, gain: f32, env: &[f32]) {
+    for (o, p) in out.iter_mut().zip(part) {
+        if o.len() < p.len() {
+            o.resize(p.len(), 0.0);
+        }
+        for (n, (a, b)) in o.iter_mut().zip(p).enumerate() {
+            *a += gain * (1.0 - env.get(n).copied().unwrap_or(0.0)) * b;
+        }
+    }
 }
 
 /// Anticipación del limitador: baja la ganancia 5 ms antes de cada pico, sin chasquidos.
@@ -260,17 +325,17 @@ mod tests {
             })
             .collect();
         let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
-        let all = render(paths, [Level::Normal; 4], VoiceCompensation::default()).unwrap();
-        let no_drums = render(paths, [Level::Normal, Level::Off, Level::Normal, Level::Normal], VoiceCompensation::default()).unwrap();
+        let all = render(paths, [Level::Normal; 4], VoiceCompensation::default(), &[]).unwrap();
+        let no_drums = render(paths, [Level::Normal, Level::Off, Level::Normal, Level::Normal], VoiceCompensation::default(), &[]).unwrap();
         // Cuatro tonos iguales sin correlación: quitar uno deja 3/4 de la energía.
         let ratio = (rms(&no_drums) / rms(&all)).powi(2);
         assert!((ratio - 0.75).abs() < 0.02, "energía {ratio}");
         // Bajo es −9 dB de esa parte.
-        let low = render(paths, [Level::Off, Level::Low, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
-        let only = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
+        let low = render(paths, [Level::Off, Level::Low, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
+        let only = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
         assert!((20.0 * (rms(&low) / rms(&only)).log10() + 9.0).abs() < 0.1);
         // Todo quitado no es una mezcla.
-        assert!(render(paths, [Level::Off; 4], VoiceCompensation::default()).is_err());
+        assert!(render(paths, [Level::Off; 4], VoiceCompensation::default(), &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -283,16 +348,45 @@ mod tests {
         audio::write_flac(&quiet, &tone(330.0, 0.1, 1.0)).unwrap();
         let paths = [loud.as_path(), quiet.as_path(), quiet.as_path(), quiet.as_path()];
         let boost = VoiceCompensation { off_db: 6.0, low_db: 3.0 };
-        let plain = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default()).unwrap();
-        let boosted = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], boost).unwrap();
+        let plain = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
+        let boosted = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], boost, &[]).unwrap();
         assert!((20.0 * (rms(&boosted) / rms(&plain)).log10() - 6.0).abs() < 0.1);
         // Con +12 dB la suma pasaría del máximo: se queda en el 97 %.
-        let capped = render(paths, [Level::Off, Level::Normal, Level::Normal, Level::Normal], VoiceCompensation { off_db: 12.0, low_db: 0.0 }).unwrap();
+        let capped = render(paths, [Level::Off, Level::Normal, Level::Normal, Level::Normal], VoiceCompensation { off_db: 12.0, low_db: 0.0 }, &[]).unwrap();
         let peak = capped.iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
         assert!(peak <= PEAK + 1e-4 && peak > 0.9, "pico {peak}");
         // Con voz normal no se compensa nada.
-        let voice = render(paths, [Level::Normal, Level::Off, Level::Off, Level::Off], boost).unwrap();
+        let voice = render(paths, [Level::Normal, Level::Off, Level::Off, Level::Off], boost, &[]).unwrap();
         assert!((rms(&voice) - 0.6 / 2f32.sqrt()).abs() < 0.01);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_voz_se_quita_solo_donde_canta_alguien() {
+        let dir = dir("tramos");
+        let voice = dir.join("voz.flac");
+        audio::write_flac(&voice, &tone(440.0, 0.4, 3.0)).unwrap();
+        let rest = dir.join("resto.flac");
+        audio::write_flac(&rest, &tone(220.0, 0.1, 3.0)).unwrap();
+        let paths = [voice.as_path(), rest.as_path(), rest.as_path(), rest.as_path()];
+        let levels = [Level::Normal, Level::Off, Level::Off, Level::Normal];
+        let boost = VoiceCompensation { off_db: 6.0, low_db: 3.0 };
+        let mixed = render(paths, levels, boost, &[(1000, 2000)]).unwrap();
+        let rms_in = |from: f32, to: f32| {
+            let (a, b) = ((from * audio::RATE as f32) as usize, (to * audio::RATE as f32) as usize);
+            (mixed[0][a..b].iter().map(|v| v * v).sum::<f32>() / (b - a) as f32).sqrt()
+        };
+        let only_rest = 0.1 / 2f32.sqrt();
+        // Antes y después: la voz con todo, sin compensar.
+        assert!(rms_in(0.0, 0.8) > 0.25, "antes {}", rms_in(0.0, 0.8));
+        assert!(rms_in(2.2, 3.0) > 0.25, "después {}", rms_in(2.2, 3.0));
+        // Dentro: solo el resto, subido como sin voz (+6 dB).
+        let inside = rms_in(1.05, 1.95);
+        assert!((20.0 * (inside / only_rest).log10() - 6.0).abs() < 0.2, "dentro {inside}");
+        // Con la voz ya quitada, los tramos no cambian nada.
+        let off = render(paths, [Level::Off, Level::Off, Level::Off, Level::Normal], boost, &[(1000, 2000)]).unwrap();
+        let plain = render(paths, [Level::Off, Level::Off, Level::Off, Level::Normal], boost, &[]).unwrap();
+        assert_eq!(off, plain);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -346,7 +440,7 @@ mod tests {
         for (name, mix) in mixes {
             let t = std::time::Instant::now();
             let paths = [names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()];
-            let audio = render(paths, mix.levels(), compensation).unwrap();
+            let audio = render(paths, mix.levels(), compensation, &[]).unwrap();
             let render_time = t.elapsed();
             let target = out.join(format!("{name}.wav"));
             write_wav(&target, &audio).unwrap();

@@ -22,6 +22,7 @@
   import { heardLines, lyricsDraft } from "./whisper";
   import { parseLyrics } from "./parse";
   import { dropTroubledTimings, expand, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
+  import { ALL, FIXED_ROLES } from "./voices";
   import { clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, slideAt, slideStarts, slideWords, wordsInSlide } from "./timeline";
 
   let {
@@ -431,6 +432,41 @@
     changed();
   }
 
+  // ---- Quién canta (D-033): se prepara en el ensayo, aparición por aparición ----
+
+  let newRole = $state("");
+
+  /** Los papeles que se pueden marcar: todos, los fijos y los propios de la canción. */
+  function roleChoices(): { id: string; name: string; custom: boolean }[] {
+    return [
+      { id: ALL, name: t("voice.role.all"), custom: false },
+      ...FIXED_ROLES.map((id) => ({ id, name: t(`voice.role.${id}`), custom: false })),
+      ...(song.voices ?? []).map((v) => ({ id: v.id, name: v.name, custom: true })),
+    ];
+  }
+
+  function toggleSinger(i: number, role: string) {
+    const entry = song.order[i];
+    const now = entry.singers ?? [];
+    entry.singers = now.includes(role) ? now.filter((r) => r !== role) : [...now, role];
+    changed();
+  }
+
+  function addRole() {
+    const name = newRole.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!name) return;
+    const taken = roleChoices().some((r) => r.name.toLowerCase() === name.toLowerCase());
+    if (!taken) song.voices = [...(song.voices ?? []), { id: newId(), name }];
+    newRole = "";
+    changed();
+  }
+
+  function removeRole(id: string) {
+    song.voices = (song.voices ?? []).filter((v) => v.id !== id);
+    for (const entry of song.order) if (entry.singers?.includes(id)) entry.singers = entry.singers.filter((r) => r !== id);
+    changed();
+  }
+
   // ---- Sincronizar: Espacio marca dónde empieza la siguiente diapositiva ----
 
   let syncBlock = $state<HTMLElement>();
@@ -782,6 +818,35 @@
     {/if}
   </section>
 
+  {#if song.mode === "track" && song.order.length > 0}
+    <!-- Quién canta (D-033): se prepara en el ensayo. El cantante ve en su teléfono cuándo entra, y la voz de la
+         pista se quita solo donde canta alguien en vivo. -->
+    <section class="block">
+      <h3>{t("singers.title")}</h3>
+      <p class="muted small">{t("singers.hint")}</p>
+      <ol class="singers">
+        {#each song.order as entry, i (entry.id)}
+          {@const section = sectionOf(song, entry.section)}
+          <li>
+            <span class="singers-name">{i + 1}. {section ? sectionName(song, section) : "?"}</span>
+            <div class="singers-roles" role="group" aria-label={t("singers.who", { section: section ? sectionName(song, section) : "?" })}>
+              {#each roleChoices() as role (role.id)}
+                <button type="button" class="role" aria-pressed={entry.singers?.includes(role.id) ?? false} onclick={() => toggleSinger(i, role.id)}>{role.name}</button>
+              {/each}
+            </div>
+          </li>
+        {/each}
+      </ol>
+      <div class="row">
+        {#each song.voices ?? [] as role (role.id)}
+          <span class="chip"><span class="chip-name">{role.name}</span><button type="button" class="mini" onclick={() => removeRole(role.id)} aria-label={t("singers.remove", { name: role.name })}>✕</button></span>
+        {/each}
+        <input class="field compact" bind:value={newRole} maxlength={40} placeholder={t("singers.newRole")} aria-label={t("singers.newRole")} onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), addRole())} />
+        <button type="button" class="btn" onclick={addRole} disabled={!newRole.trim()}>{t("singers.add")}</button>
+      </div>
+    </section>
+  {/if}
+
   {#if song.mode === "track" && song.audio}
     <section class="block" bind:this={syncBlock}>
       <div class="row">
@@ -919,6 +984,12 @@
   .order { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { display: flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); }
   .chip-name { font-weight: 600; font-size: 14px; margin-right: 4px; }
+  .singers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .singers li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+  .singers-name { min-width: 9em; font-weight: 600; font-size: 14px; }
+  .singers-roles { display: flex; flex-wrap: wrap; gap: 4px; }
+  .role { min-height: 30px; padding: 0 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+  .role[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
   .mini { min-width: 30px; min-height: 30px; font: inherit; font-size: 12px; color: var(--text); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
   .mini:hover:not(:disabled) { background: var(--surface); }
   .mini:disabled { opacity: 0.35; cursor: default; }

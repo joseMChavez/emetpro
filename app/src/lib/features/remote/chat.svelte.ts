@@ -138,6 +138,14 @@ export function bandInstruments(): Instrument[] {
   return chat.people.flatMap((p) => (p.instrument ? [p.instrument] : []));
 }
 
+/** El papel de cada cantante presente (null = sin decir), D-033. Ordenado: solo cambia si cambia algo. */
+export function bandVoices(): (string | null)[] {
+  return chat.people
+    .filter((p) => p.instrument === "vocals")
+    .map((p) => p.voice ?? null)
+    .sort((a, b) => (a ?? "").localeCompare(b ?? ""));
+}
+
 /** Músicos que se desconectaron y de los que aún no se decidió si su parte vuelve a sonar. */
 export function gone(): ChatPerson[] {
   return chat.people.filter((p) => p.instrument && p.online === 0 && !chat.waiting.includes(p.device));

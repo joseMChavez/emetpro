@@ -5,7 +5,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::domain::{is_web_link, AudioTrack, Issue, MediaSong, Mix, Stems};
+use super::domain::{is_web_link, AudioTrack, Issue, Level, MediaSong, Mix, Stems};
 use super::separate::mixdown::{self, VoiceCompensation};
 use super::separate::runtime as separator;
 use super::{prepare, whisper, AUDIO_DIR};
@@ -108,7 +108,8 @@ pub fn studio_validate(song: MediaSong) -> Vec<Issue> {
 
 /// Solo guarda si no hay errores; los avisos vuelven igual para mostrarlos.
 #[tauri::command]
-pub fn studio_save(state: State<'_, Db>, song: MediaSong) -> Result<SaveOutcome, CommandError> {
+pub fn studio_save(state: State<'_, Db>, mut song: MediaSong) -> Result<SaveOutcome, CommandError> {
+    song.tidy_voices();
     let issues = song.validate();
     if MediaSong::has_errors(&issues) {
         return Ok(SaveOutcome { saved: false, issues });
@@ -475,11 +476,23 @@ const MIX_KEEP: usize = 6;
 /// Cambia si cambia cómo se mezcla: las mezclas viejas no se vuelven a usar.
 const MIX_VERSION: &str = "1";
 
+/// Como mucho tantos tramos con la voz quitada por cantantes en vivo (uno por aparición de sección, de sobra).
+const MAX_GAPS: usize = 200;
+
 /// La pista con la mezcla elegida (WAV en «pistas/mezclas»): se hace la primera vez y luego se reutiliza. Con todo
-/// normal no hace falta: suena la original.
+/// normal y sin tramos no hace falta: suena la original. `gaps`: tramos [inicio, fin) en ms en que canta alguien en
+/// vivo; ahí la voz de la pista se quita (D-033).
 #[tauri::command]
-pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix) -> Result<String, CommandError> {
-    if mix.is_original() || mix.is_silent() {
+pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix, gaps: Option<Vec<(u32, u32)>>) -> Result<String, CommandError> {
+    let mut gaps: Vec<(u32, u32)> = gaps.unwrap_or_default().into_iter().filter(|(a, b)| a < b).collect();
+    if gaps.len() > MAX_GAPS {
+        return Err(CommandError::InvalidContent);
+    }
+    gaps.sort_unstable();
+    if mix.vocals == Level::Off {
+        gaps.clear();
+    }
+    if (mix.is_original() && gaps.is_empty()) || mix.is_silent() {
         return Err(CommandError::InvalidContent);
     }
     let parts: Vec<PathBuf> = stems.tracks().iter().map(|t| app_track(&app, &t.path)).collect::<Result<_, _>>()?;
@@ -492,6 +505,10 @@ pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix) -> Result<String
     }
     hash.update(stems.voice_off_db.to_le_bytes());
     hash.update(stems.voice_low_db.to_le_bytes());
+    for (a, b) in &gaps {
+        hash.update(a.to_le_bytes());
+        hash.update(b.to_le_bytes());
+    }
     let key = format!("{:x}", hash.finalize());
     let target = dir.join(format!("{}.wav", &key[..24]));
     let compensation = VoiceCompensation { off_db: stems.voice_off_db, low_db: stems.voice_low_db };
@@ -506,7 +523,7 @@ pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix) -> Result<String
         }
         std::fs::create_dir_all(&dir).map_err(internal)?;
         let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
-        let audio = mixdown::render(paths, mix.levels(), compensation).map_err(internal)?;
+        let audio = mixdown::render(paths, mix.levels(), compensation, &gaps).map_err(internal)?;
         let part = dir.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
         mixdown::write_wav(&part, &audio).map_err(internal)?;
         std::fs::rename(&part, &out).map_err(internal)?;
