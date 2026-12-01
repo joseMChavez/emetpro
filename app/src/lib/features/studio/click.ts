@@ -97,6 +97,11 @@ export class Click {
     }
   }
 
+  /** Un golpe suelto en `at` (reloj del audio): para probar que suena. */
+  ping(at: number, tone: Exclude<Tone, null>) {
+    this.blip(at, tone);
+  }
+
   private blip(at: number, tone: Exclude<Tone, null>) {
     const { hz, gain: level, type } = TONES[tone];
     const node = this.ctx.createOscillator();

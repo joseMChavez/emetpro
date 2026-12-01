@@ -41,26 +41,90 @@ export interface AudioFeed {
 
 const VOICE_EVERY_MS = 100;
 
+/**
+ * Un WAV de un instante de silencio, para un <audio> en bucle. En iPhone, el audio de una página (Web Audio) se
+ * calla con el interruptor de silencio; mientras suena un <audio>, iOS lo trata como música y suena igual.
+ */
+function silentWav(): string {
+  const samples = 800;
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const v = new DataView(buffer);
+  const text = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  v.setUint32(4, 36 + samples * 2, true);
+  text(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 16000, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  text(36, "data");
+  v.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
 export class MusicianAudio {
   private ctx: AudioContext | null = null;
   private click: Click | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** La sección ya anunciada (su comienzo, ms) y en qué salto: no se repite. */
   private spoken = { start: -1, epoch: -1 };
+  private keeper: HTMLAudioElement | null = null;
 
-  constructor(private feed: AudioFeed) {}
+  /** `onstate`: avisa si el sistema suspendió el sonido (iPhone al cambiar de app o con una llamada) o volvió. */
+  constructor(
+    private feed: AudioFeed,
+    private onstate: (running: boolean) => void = () => {},
+  ) {}
 
   get on(): boolean {
     return this.ctx !== null;
   }
 
+  get running(): boolean {
+    return this.ctx?.state === "running";
+  }
+
+  /** Con un toque: vuelve a sonar si el sistema lo suspendió. */
+  resume() {
+    this.ctx?.resume().catch(() => {});
+    this.keeper?.play().catch(() => {});
+  }
+
+  /** Cuatro golpes ya, con la cuenta: para saber si el teléfono suena, sin esperar a la canción. */
+  test() {
+    if (!this.ctx || !this.click) return;
+    this.resume();
+    const at = this.ctx.currentTime + 0.15;
+    for (let i = 0; i < 4; i++) this.click.ping(at + i * 0.5, i === 0 ? "one" : "beat");
+  }
+
   /** Con un toque del músico: el navegador solo deja sonar lo que se pidió con un gesto (iPhone sobre todo). */
   enable() {
     if (this.ctx) return;
+    // iPhone (Safari 16.4+): que suene como música, aunque esté el interruptor de silencio.
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) {
+      try {
+        session.type = "playback";
+      } catch {
+        // No se deja: queda el <audio> de abajo.
+      }
+    }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
     ctx.resume().catch(() => {});
     this.ctx = ctx;
+    ctx.onstatechange = () => this.onstate(ctx.state === "running");
+    // iPhones más antiguos: un <audio> mudo en bucle mantiene el sonido de la página como música.
+    const keeper = new Audio(silentWav());
+    keeper.loop = true;
+    keeper.setAttribute("playsinline", "");
+    keeper.play().catch(() => {});
+    this.keeper = keeper;
+    document.addEventListener("visibilitychange", this.wake);
     const feed = this.feed;
     this.click = new Click(ctx, ctx.destination, {
       position: () => ({ ...feed.position(), rate: 1 }),
@@ -83,7 +147,18 @@ export class MusicianAudio {
     this.timer = setInterval(() => this.announce(), VOICE_EVERY_MS);
   }
 
+  /** Al volver a la página (iPhone suspende el sonido al cambiar de app): que siga sonando. */
+  private wake = () => {
+    if (document.visibilityState === "visible" && this.ctx) this.resume();
+  };
+
   disable() {
+    document.removeEventListener("visibilitychange", this.wake);
+    if (this.keeper) {
+      this.keeper.pause();
+      URL.revokeObjectURL(this.keeper.src);
+      this.keeper = null;
+    }
     this.click?.stop();
     this.click = null;
     if (this.timer) clearInterval(this.timer);

@@ -281,7 +281,9 @@
     settings: () => audioSettings,
     version: () => audioVersion,
     lang: () => i18n.locale,
-  });
+  }, (running) => (audioRunning = running));
+  /** El sistema no lo dejó sonar o lo suspendió (iPhone): hace falta otro toque. */
+  let audioRunning = $state(true);
   $effect(() => {
     void counts;
     void JSON.stringify(audioSettings);
@@ -294,6 +296,8 @@
     if (audio.on) audio.disable();
     else audio.enable();
     audioOn = audio.on;
+    // Lo que diga el sistema en un momento (en iPhone, reanudar tarda un poco).
+    setTimeout(() => (audioRunning = !audio.on || audio.running), 400);
   }
 </script>
 
@@ -425,6 +429,14 @@
       <button class="btn" class:primary={!audioOn} aria-pressed={audioOn} onclick={toggleAudio}>{audioOn ? t("audio.off") : t("audio.on")}</button>
     </div>
     <p class="muted small">{t("audio.hint")}</p>
+    {#if audioOn}
+      <div class="audio-head">
+        <button class="btn" onclick={() => audio.test()}>{t("audio.test")}</button>
+        {#if !audioRunning}<button class="btn primary" onclick={() => (audio.resume(), setTimeout(() => (audioRunning = audio.running), 400))}>{t("audio.resume")}</button>{/if}
+      </div>
+      {#if !audioRunning}<p class="notice small">{t("audio.suspended")}</p>{/if}
+      <p class="muted small">{t("audio.testHint")}</p>
+    {/if}
     <div class="audio-options">
       <label><input type="checkbox" checked={audioSettings.click} onchange={(e) => setAudio({ click: e.currentTarget.checked })} /> {t("audio.click")}</label>
       <label><input type="checkbox" checked={audioSettings.count} onchange={(e) => setAudio({ count: e.currentTarget.checked })} /> {t("audio.count")}</label>
