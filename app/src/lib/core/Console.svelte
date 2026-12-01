@@ -9,13 +9,12 @@
   import StreamWorkspace from "$lib/features/stream/StreamWorkspace.svelte";
   import { formatCountdown, pauseTimer, resumeTimer, startTimer } from "$lib/features/clock/clock";
   import { deckPosition, moveDeck } from "$lib/features/output/deck";
-  import { i18n, locales, setLocale, t, type Locale, type MessageKey } from "$lib/i18n/index.svelte";
+  import { i18n, t, tCount, type MessageKey } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
   import { pageCount } from "$lib/features/output/pdf";
   import { platform, type MonitorInfo, type OutputContent, type OutputState, type OutputStyle, type VideoTime } from "$lib/platform";
   import { formatDuration, init as initObs, obs } from "$lib/features/stream/obs.svelte";
   import { setSetting, settings, storage, storeProblemMessage } from "$lib/core/settings.svelte";
-  import { setTheme, theme, type ThemeChoice } from "$lib/core/theme.svelte";
   import { loadScripture } from "$lib/features/bible/scripture";
   import { followVersion } from "$lib/features/bible/bibles.svelte";
   import { bookName } from "$lib/features/bible/books";
@@ -35,7 +34,13 @@
   import { screenKey } from "$lib/features/output/history.svelte";
   import StudioTransport from "$lib/features/studio/StudioTransport.svelte";
   import BehindTrack from "$lib/features/studio/BehindTrack.svelte";
-  import { armAutoplay, finishSong, goTo as studioGoTo, keepInBackground, onScreen as studioOnScreen, sectionTarget, setBand, setLevel, setVoiceless, songChanged, toggleLoop, wordOnScreen } from "$lib/features/studio/live.svelte";
+  import { armAutoplay, canChooseVoice as studioCanChooseVoice, canMix as studioCanMix, finishSong, goTo as studioGoTo, keepInBackground, onScreen as studioOnScreen, sectionTarget, setBand, setLevel, setVoiceless, songChanged, toggleLoop, trackReady as studioTrackReady, wordOnScreen } from "$lib/features/studio/live.svelte";
+  import StudioSections from "$lib/features/studio/StudioSections.svelte";
+  import StudioMix from "$lib/features/studio/StudioMix.svelte";
+  import ToneControl from "$lib/features/studio/ToneControl.svelte";
+  import { changedParts, sameMix, songMix } from "$lib/features/studio/mix";
+  import Fold from "$lib/core/Fold.svelte";
+  import { workspace } from "$lib/core/workspace.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
   import { studio as studioLibrary } from "$lib/features/studio/library.svelte";
 
@@ -44,11 +49,6 @@
   const STREAM_ICON = "M12 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8";
 
   const TIMER_STEP_MS = 60_000;
-  const themes: { id: ThemeChoice; label: MessageKey }[] = [
-    { id: "system", label: "theme.system" },
-    { id: "light", label: "theme.light" },
-    { id: "dark", label: "theme.dark" },
-  ];
 
   let monitors = $state<MonitorInfo[]>([]);
   let selectedIndex = $state<number | null>(null);
@@ -90,6 +90,9 @@
   let tab = $derived(sourcePanels.some((p) => p.id === settings.tab) ? settings.tab : sourcePanels[0].id);
   /** La sección de contenido ocupa toda la ventana; una barra inferior sigue mostrando preparado y en pantalla. */
   let expanded = $derived(settings.expanded);
+  // El editor de canciones pide todo el ancho, pero solo mientras se ve: los paneles siguen montados al cambiar de
+  // pestaña, y en Plan, Biblia o Textos la vista previa hace falta.
+  let focused = $derived(workspace.focus && tab === "studio" && view === "projection");
   /** Qué pestaña se ve: la vista previa o lo que está en pantalla. Las flechas mueven la que se ve. */
   let stageTab = $state<"prepared" | "live">("live");
   /** Por dónde va el video en la pantalla (lo avisa la ventana de salida), para verlo igual en la consola. */
@@ -543,6 +546,25 @@
       stopWatchingChat();
     };
   });
+
+  // ---- Resúmenes de los bloques plegables de «En pantalla» (se leen sin abrirlos) ----
+
+  let toneText = $derived(
+    studioPlayer.transpose === 0
+      ? t("studio.tone.original")
+      : `${studioPlayer.transpose > 0 ? "+" : "−"}${tCount("studio.tone.semitones", Math.abs(studioPlayer.transpose))}`,
+  );
+  let toneChanged = $derived(studioOnScreen.song !== null && studioPlayer.transpose !== (studioOnScreen.song.transpose ?? 0));
+  let mixText = $derived.by(() => {
+    if (!studioCanMix()) return studioOnScreen.voiceless ? t("separator.withoutVoice") : t("separator.withVoice");
+    const { off, low } = changedParts(studioOnScreen.mix);
+    const parts = (list: typeof off) => list.map((p) => t(`mix.part.${p}`).toLowerCase()).join(", ");
+    const out: string[] = [];
+    if (off.length) out.push(t("mix.summary.off", { parts: parts(off) }));
+    if (low.length) out.push(t("mix.summary.low", { parts: parts(low) }));
+    return out.join(" · ") || t("mix.summary.normal");
+  });
+  let mixChanged = $derived(studioOnScreen.song !== null && studioCanMix() && !sameMix(studioOnScreen.mix, songMix(studioOnScreen.song)));
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -603,23 +625,14 @@
       {/if}
     </div>
 
-    <div class="prefs">
-      <label class="inline">
-        <span class="muted small">{t("settings.language")}</span>
-        <select class="field compact" value={i18n.locale} onchange={(e) => setLocale(e.currentTarget.value as Locale)}>
-          {#each Object.entries(locales) as [code, locale] (code)}
-            <option value={code}>{locale.name}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="inline">
-        <span class="muted small">{t("settings.theme")}</span>
-        <select class="field compact" value={theme.choice} onchange={(e) => setTheme(e.currentTarget.value as ThemeChoice)}>
-          {#each themes as th (th.id)}
-            <option value={th.id}>{t(th.label)}</option>
-          {/each}
-        </select>
-      </label>
+    <!-- Lo urgente del culto, a la vista desde cualquier pestaña: pantalla en negro y quitar lo que se ve. -->
+    <div class="emergency">
+      {#if output.content.kind === "black" && beforeBlack}
+        <button class="btn danger" onclick={toggleBlack} disabled={busy}>{t("live.unblack")}</button>
+      {:else}
+        <button class="btn urgent" onclick={toggleBlack} disabled={busy || output.content.kind === "black"}>■ {t("live.black")}</button>
+      {/if}
+      <button class="btn urgent" onclick={() => send({ kind: "empty" })} disabled={busy || output.content.kind === "empty"}>✕ {t("live.clear")}</button>
     </div>
   </header>
 
@@ -707,16 +720,19 @@
     </main>
   {/if}
 
-  <main class="workspace" class:expanded hidden={view !== "projection"}>
+  <!-- Ampliado (lo elige el operador) o a todo el ancho porque un panel lo pide (el editor de una canción). -->
+  <main class="workspace" class:expanded={expanded || focused} hidden={view !== "projection"}>
     <section class="card sources" aria-labelledby="sources-title">
       <div class="card-head">
         <h2 id="sources-title">{t(sourcePanels.find((p) => p.id === tab)!.label)}</h2>
+        {#if !focused}
         <button class="btn ghost" onclick={() => setExpanded(!expanded)} title={expanded ? undefined : t("layout.expandHint")}>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d={expanded ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} />
           </svg>
           {expanded ? t("layout.collapse") : t("layout.expand")}
         </button>
+        {/if}
       </div>
       <!-- Los paneles se ocultan en vez de destruirse, para no perder la búsqueda ni el texto al cambiar de pestaña. -->
       {#each sourcePanels as panel (panel.id)}
@@ -759,86 +775,111 @@
           <span class="stage-what">{describe(output.content)}</span>
         </button>
       </div>
-      <div class="card-body stack" role="tabpanel" id="pane-prepared" aria-labelledby="tab-prepared" hidden={stageTab !== "prepared"}>
-        <div class="screen-fit">
+      {#snippet slideLayout()}
+        <div class="segmented layout" role="group" aria-label={t("stage.slides")}>
+          <button type="button" aria-pressed={settings.slideView === "list"} onclick={() => setSetting("slideView", "list")}>{t("stage.list")}</button>
+          <button type="button" aria-pressed={settings.slideView === "grid"} onclick={() => setSetting("slideView", "grid")}>{t("stage.grid")}</button>
+        </div>
+      {/snippet}
+      <div class="card-body stack pane" role="tabpanel" id="pane-prepared" aria-labelledby="tab-prepared" hidden={stageTab !== "prepared"}>
+        <div class="top">
           <div class="screen preview">
             <OutputView content={prepared} style={output.style} preview animated={stageTab === "prepared" && !expanded} playing={stageTab === "prepared" && !expanded} marking={markTool.on} onmark={(part, from, to) => markWords("prepared", part, from, to)} onunplayable={(path) => (unplayable = path)} />
             <span class="screen-tag">{t("stage.previewTag")}</span>
           </div>
+          <div class="side">
+            <button class="btn primary big send" onclick={() => requestSend(prepared)} disabled={busy || prepared.kind === "empty"}>
+              {t("prepared.send")} →
+            </button>
+            {#if preparedPosition}
+              <div class="nav-row">
+                <button class="btn" onclick={() => goPrepared(preparedPosition!.n - 1)} disabled={preparedPosition.n <= 1} aria-label={t("live.previous")}>◀</button>
+                <span class="position" title={t("prepared.keysHint")}>{t(preparedPosition.label, { n: preparedPosition.n, total: preparedPosition.total ?? "…" })}</span>
+                <button class="btn" onclick={() => goPrepared(preparedPosition!.n + 1)} disabled={preparedPosition.total !== null && preparedPosition.n >= preparedPosition.total} aria-label={t("live.next")}>▶</button>
+              </div>
+            {/if}
+            <MarkTools content={prepared} saved={fromPlan(prepared)} onclear={() => clearWords("prepared")} />
+          </div>
         </div>
-        <MarkTools content={prepared} saved={fromPlan(prepared)} onclear={() => clearWords("prepared")} />
         {@render videoFix(prepared)}
         {#if prepared.kind === "empty"}
           <p class="muted">{t("prepared.empty")}</p>
         {/if}
-        {#if preparedPosition}
-          <div class="nav-row">
-            <button class="btn" onclick={() => goPrepared(preparedPosition!.n - 1)} disabled={preparedPosition.n <= 1}>◀</button>
-            <span class="position" title={t("prepared.keysHint")}>{t(preparedPosition.label, { n: preparedPosition.n, total: preparedPosition.total ?? "…" })}</span>
-            <button class="btn" onclick={() => goPrepared(preparedPosition!.n + 1)} disabled={preparedPosition.total !== null && preparedPosition.n >= preparedPosition.total}>▶</button>
-          </div>
+        {#if preparedPosition && (preparedPosition.total ?? 0) > 1}
+          <div class="slides-head"><span class="label">{t("stage.slides")}</span>{@render slideLayout()}</div>
+          <SlideStrip content={prepared} style={output.style} tone="prepared" layout={settings.slideView} pages={preparedPosition.total} onselect={goPrepared} />
         {/if}
-        <SlideStrip content={prepared} style={output.style} tone="prepared" onselect={goPrepared} />
         {#if preparedPosition}<p class="muted small keys-hint">{t("prepared.keysHint")}</p>{/if}
-        <button class="btn primary big send" onclick={() => requestSend(prepared)} disabled={busy || prepared.kind === "empty"}>
-          {t("prepared.send")} →
-        </button>
       </div>
-      <div class="card-body stack" role="tabpanel" id="pane-live" aria-labelledby="tab-live" hidden={stageTab !== "live"}>
-        <div class="screen-fit">
+      <div class="card-body stack pane" role="tabpanel" id="pane-live" aria-labelledby="tab-live" hidden={stageTab !== "live"}>
+        <div class="top">
           <div class="screen live">
             <OutputView content={output.content} style={output.style} preview animated={stageTab === "live" && !expanded} playing={stageTab === "live" && !expanded && output.open} follow={videoTime} word={wordOnScreen(output.content)} marking={markTool.on} onmark={(part, from, to) => markWords("live", part, from, to)} onunplayable={(path) => (unplayable = path)} />
             <span class="screen-tag live">{output.open ? t("live.badge") : t("live.closedBadge")}</span>
           </div>
+          <div class="side">
+            {#if livePosition}
+              <div class="nav-row">
+                <button class="btn big" onclick={() => goLive(livePosition!.n - 1)} disabled={busy || livePosition.n <= 1}>{t("live.previous")}</button>
+                <button class="btn big" onclick={() => goLive(livePosition!.n + 1)} disabled={busy || (livePosition.total !== null && livePosition.n >= livePosition.total)}>{t("live.next")}</button>
+              </div>
+              <span class="position" title={t("live.keysHint")}>{t(livePosition.label, { n: livePosition.n, total: livePosition.total ?? "…" })}</span>
+            {/if}
+            <StudioTransport content={output.content} disabled={busy} onshow={showLive} />
+            <MarkTools content={output.content} saved={fromPlan(output.content)} onclear={() => clearWords("live")} />
+            {#if liveDrawn || output.content.kind === "timer" || output.content.kind === "video"}
+              <div class="quick">
+                {#if liveDrawn}
+                  <button class="btn" onclick={wipeLive}>{t("live.wipeDrawing")}</button>
+                {/if}
+                {#if output.content.kind === "timer"}
+                  <button class="btn" onclick={() => changeTimer("toggle")} disabled={busy}>
+                    {t(output.content.endsAt === null ? "live.timerResume" : "live.timerPause")}
+                  </button>
+                  <button class="btn" onclick={() => changeTimer("restart")} disabled={busy}>{t("live.timerRestart")}</button>
+                  <button class="btn" onclick={() => changeTimer("add")} disabled={busy}>{t("live.timerAdd")}</button>
+                {/if}
+                {#if output.content.kind === "video"}
+                  <VideoControls content={output.content} time={videoTime} onchange={send} />
+                {/if}
+              </div>
+            {/if}
+          </div>
         </div>
-        <MarkTools content={output.content} saved={fromPlan(output.content)} onclear={() => clearWords("live")} />
         {@render videoFix(output.content)}
         {#if !output.open}<p class="muted small">{t(selected ? "live.autoOpenHint" : "live.closedHint")}</p>{/if}
 
-        <StudioTransport content={output.content} disabled={busy} onshow={showLive} />
-        {#if livePosition}
-          <div class="nav-row">
-            <button class="btn big" onclick={() => goLive(livePosition!.n - 1)} disabled={busy || livePosition.n <= 1}>{t("live.previous")}</button>
-            <span class="position" title={t("live.keysHint")}>{t(livePosition.label, { n: livePosition.n, total: livePosition.total ?? "…" })}</span>
-            <button class="btn big" onclick={() => goLive(livePosition!.n + 1)} disabled={busy || (livePosition.total !== null && livePosition.n >= livePosition.total)}>{t("live.next")}</button>
-          </div>
-          <SlideStrip content={output.content} style={output.style} tone="live" disabled={busy} onselect={goLive} />
-          <p class="muted small keys-hint">{t("live.keysHint")}</p>
+        <!-- Lo que se toca poco, plegado: cada bloque dice cómo está sin abrirlo (D-034). -->
+        {#if (livePosition && (livePosition.total ?? 0) > 1) || studioOnScreen.song}
+          <Fold id="slides" title={t("stage.slides")} summary={livePosition ? t(livePosition.label, { n: livePosition.n, total: livePosition.total ?? "…" }) : ""}>
+            <StudioSections content={output.content} disabled={busy} onshow={showLive} />
+            {#if livePosition && (livePosition.total ?? 0) > 1}
+              <div class="slides-head">{@render slideLayout()}</div>
+              <SlideStrip content={output.content} style={output.style} tone="live" layout={settings.slideView} pages={livePosition.total} disabled={busy} onselect={goLive} />
+              <p class="muted small keys-hint">{t("live.keysHint")}</p>
+            {/if}
+          </Fold>
         {/if}
-
-        <div class="quick">
-          {#if liveDrawn}
-            <button class="btn" onclick={wipeLive}>{t("live.wipeDrawing")}</button>
+        {#if studioTrackReady()}
+          <Fold id="tone" title={t("studio.tone")} summary={toneText} changed={toneChanged}>
+            <ToneControl bare value={studioPlayer.transpose} songKey={studioOnScreen.song?.key} onchange={(n) => studioPlayer.setTranspose(n)} />
+          </Fold>
+          {#if studioCanMix() || studioCanChooseVoice() || studioOnScreen.mixMissing || studioOnScreen.voicelessMissing}
+            <Fold id="mix" title={t("mix.title")} summary={mixText} changed={mixChanged}>
+              <StudioMix />
+            </Fold>
           {/if}
-          {#if output.content.kind === "timer"}
-            <button class="btn" onclick={() => changeTimer("toggle")} disabled={busy}>
-              {t(output.content.endsAt === null ? "live.timerResume" : "live.timerPause")}
-            </button>
-            <button class="btn" onclick={() => changeTimer("restart")} disabled={busy}>{t("live.timerRestart")}</button>
-            <button class="btn" onclick={() => changeTimer("add")} disabled={busy}>{t("live.timerAdd")}</button>
-          {/if}
-          {#if output.content.kind === "video"}
-            <VideoControls content={output.content} time={videoTime} onchange={send} />
-          {/if}
-          {#if output.content.kind === "black" && beforeBlack}
-            <button class="btn danger" onclick={toggleBlack} disabled={busy}>{t("live.unblack")}</button>
-          {:else}
-            <button class="btn" onclick={toggleBlack} disabled={busy || output.content.kind === "black"}>{t("live.black")}</button>
-          {/if}
-          <button class="btn" onclick={() => send({ kind: "empty" })} disabled={busy || output.content.kind === "empty"}>{t("live.clear")}</button>
-        </div>
-
-        <details class="style">
-          <summary>{t("style.title")}</summary>
+        {/if}
+        <Fold id="style" title={t("style.title")}>
           <StylePanel style={output.style} onchange={changeStyle} onerror={(m) => (error = m)} />
           <button class="btn ghost small" onclick={() => send({ kind: "testPattern" })} disabled={busy}>{t("style.testPattern")}</button>
-        </details>
+        </Fold>
       </div>
     </section>
   </main>
   </div>
 
-  {#if expanded && view === "projection"}
+  {#if expanded && !focused && view === "projection"}
     <!-- Modo ampliado: lo esencial de «Preparado» y «En pantalla» sigue a mano. -->
     <footer class="dock">
       <div class="dock-part">
@@ -900,19 +941,20 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 18px;
-    padding: 10px 16px;
+    gap: 6px 14px;
+    min-height: var(--bar);
+    padding: 4px 12px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 750; letter-spacing: 0.01em; }
-  .brand img { width: 30px; height: 30px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: calc(var(--font) + 3px); font-weight: 750; letter-spacing: 0.01em; }
+  .brand img { width: calc(var(--bar) * 0.5); height: calc(var(--bar) * 0.5); }
   .status {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 5px 12px;
-    font-size: 14px;
+    padding: 3px 10px;
+    font-size: calc(var(--font) - 1px);
     font-weight: 600;
     border-radius: 999px;
     background: var(--surface-2);
@@ -921,12 +963,14 @@
   .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
   .status.on { background: var(--live-soft); color: var(--live); }
   .status.on .dot { background: var(--live); box-shadow: 0 0 0 3px rgb(239 107 99 / 0.25); }
-  .output-controls, .prefs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .prefs { margin-left: auto; }
+  .output-controls, .emergency { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .emergency { margin-left: auto; }
+  .btn.urgent { background: var(--surface); border-color: var(--live); color: var(--live); font-weight: 650; }
+  .btn.urgent:hover:not(:disabled) { background: var(--live-soft); border-color: var(--live); }
   .inline { display: flex; align-items: center; gap: 6px; }
-  .field.compact { width: auto; min-height: 36px; padding: 4px 8px; }
+  .field.compact { width: auto; min-height: calc(var(--ctl) - 2px); padding: 2px 8px; }
 
-  .alerts { padding: 10px 16px 0; display: flex; flex-direction: column; gap: 6px; }
+  .alerts { padding: var(--pad) var(--pad) 0; display: flex; flex-direction: column; gap: 6px; }
   .alert {
     display: flex;
     align-items: center;
@@ -949,13 +993,13 @@
   .chat-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   .unread { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--live); color: #fff; font-size: 11.5px; display: inline-grid; place-items: center; }
   .chat-alert { background: var(--accent-soft); color: var(--text); }
-  .stream-pill { font: inherit; font-size: 14px; font-weight: 600; border: 0; cursor: pointer; }
+  .stream-pill { font: inherit; font-size: calc(var(--font) - 1px); font-weight: 600; border: 0; cursor: pointer; }
   .status.warn { background: var(--warn-bg); color: var(--warn-text); }
   .sidebar {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 14px 8px;
+    gap: 2px;
+    padding: var(--pad) 6px;
     overflow-y: auto;
     background: var(--surface);
     border-right: 1px solid var(--border);
@@ -964,11 +1008,11 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    width: 76px;
-    padding: 10px 4px;
+    gap: 3px;
+    width: calc(var(--row) + 26px);
+    padding: calc(var(--pad) - 4px) 4px;
     font: inherit;
-    font-size: 13px;
+    font-size: calc(var(--font) - 2px);
     font-weight: 600;
     color: var(--muted);
     background: none;
@@ -979,7 +1023,7 @@
   .nav-item:hover { background: var(--surface-2); color: var(--text); }
   .nav-item[aria-current="page"] { background: var(--accent-soft); color: var(--text); }
   .nav-item[aria-current="page"] svg { stroke: var(--accent); }
-  svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  svg { width: calc(var(--row) * 0.56); height: calc(var(--row) * 0.56); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   svg.icon { width: 18px; height: 18px; }
 
   .workspace {
@@ -987,8 +1031,8 @@
     min-width: 0;
     min-height: 0;
     display: grid;
-    gap: 14px;
-    padding: 14px 16px 16px;
+    gap: var(--pad);
+    padding: var(--pad);
     grid-template-columns: minmax(340px, 1fr) minmax(0, 1.15fr);
     grid-template-areas: "sources stage";
   }
@@ -1001,7 +1045,7 @@
     align-items: flex-start;
     gap: 2px;
     min-width: 0;
-    padding: 10px 14px 9px;
+    padding: calc(var(--pad) - 3px) var(--pad) calc(var(--pad) - 4px);
     font: inherit;
     text-align: left;
     color: var(--muted);
@@ -1015,23 +1059,23 @@
   .stage-tab:hover { color: var(--text); }
   .stage-tab[aria-selected="true"] { color: var(--text); background: transparent; border-bottom-color: var(--accent); }
   .stage-tab.live[aria-selected="true"] { border-bottom-color: var(--live); }
-  .stage-title { display: flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 700; }
+  .stage-title { display: flex; align-items: center; gap: 7px; font-size: calc(var(--font) + 1px); font-weight: 700; }
   .stage-what { max-width: 100%; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
   .live-dot.on { background: var(--live); box-shadow: 0 0 0 3px rgb(239 107 99 / 0.25); }
-  /* La pantalla ocupa el alto que dejan libre los controles, sin pasar de 16:9: en una ventana baja se
-     achica y «Enviar a pantalla», la tira de miniaturas y los botones siguen a la vista sin desplazar. */
-  .screen-fit {
-    flex: 0 1 auto;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    min-height: 140px;
-    container-type: size;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
+  /* Arriba de cada pestaña, lo que se usa a cada momento: la pantalla y, a su lado (o debajo, si no cabe), los
+     controles. Lo demás va en bloques plegables debajo (D-034). */
+  .pane { container: pane / inline-size; }
+  .top { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-items: start; }
+  @container pane (min-width: 520px) {
+    .top { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
   }
-  .screen-fit > .screen { width: min(100cqw, calc(100cqh * 16 / 9)); }
+  .top .screen { width: 100%; max-width: 560px; justify-self: center; }
+  .side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+  .side .nav-row .btn { flex: 1; }
+  .slides-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .slides-head .label { font-weight: 650; }
+  .layout button { min-height: calc(var(--ctl) - 8px); font-size: 13px; }
   /* La vista previa no se parece a la pantalla: borde punteado y su etiqueta. */
   .screen.preview { border-style: dashed; border-color: var(--accent); }
   .screen-tag {
@@ -1056,13 +1100,13 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 12px 14px;
+    padding: calc(var(--pad) - 4px) var(--pad);
     border-bottom: 1px solid var(--border);
   }
-  .card-head h2 { font-size: 16px; }
-  .card-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+  .card-head h2 { font-size: calc(var(--font) + 1px); }
+  .card-body { flex: 1; min-height: 0; overflow: auto; padding: var(--pad); }
   .card-body[hidden] { display: none; }
-  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .stack { display: flex; flex-direction: column; gap: var(--gap); }
 
   .nav-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .video-fix {
@@ -1077,7 +1121,7 @@
   }
   .video-fix p { flex: 1 1 220px; margin: 0; font-size: 14px; }
   .position { font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
-  .send { width: 100%; margin-top: auto; }
+  .send { width: 100%; }
   .quick { display: flex; flex-wrap: wrap; gap: 8px; }
 
   .badge {
@@ -1108,19 +1152,11 @@
   .dock-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
   .dock-title { font-weight: 650; }
 
-  .style { border-top: 1px solid var(--border); padding-top: 10px; }
-  .style summary { cursor: pointer; font-weight: 650; padding: 4px 0 10px; }
-  .style :global(.btn.small) { margin-top: 10px; font-size: 13px; min-height: 32px; }
 
   /* Ventana baja: el menú lateral se aprieta para que quepa entero (y si no, se desplaza). La leyenda de las
      flechas pasa a ser la ayuda de la posición, y ese sitio es para la pantalla. */
   @media (max-height: 820px) {
     .keys-hint { display: none; }
-  }
-  @media (max-height: 760px) {
-    .sidebar { padding: 8px; gap: 2px; }
-    .nav-item { padding: 6px 4px; gap: 2px; }
-    svg { width: 22px; height: 22px; }
   }
 
   /* Ventana estrecha: una columna, con las pestañas arriba (siempre a la vista); la página entera se desplaza. */
@@ -1134,9 +1170,6 @@
     }
     .sources { position: static; max-height: none; }
     .card-body { overflow: visible; }
-    /* Aquí la página entera se desplaza: no hay un alto libre que repartir. */
-    .screen-fit { flex: none; min-height: 0; aspect-ratio: auto; container-type: normal; }
-    .screen-fit > .screen { width: 100%; max-width: 420px; }
     .body { flex-direction: column; }
     /* El menú en una fila que se desplaza de lado si no cabe (centrado si cabe, sin cortar el primero). */
     .sidebar { flex-direction: row; padding: 6px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -1146,7 +1179,7 @@
     .sidebar hr { flex: none; width: auto; height: auto; margin: 0 4px; border-top: 0; border-left: 1px solid var(--border); }
     .nav-item { flex: none; flex-direction: row; width: auto; padding: 8px 12px; white-space: nowrap; }
     .dock { position: sticky; bottom: 0; }
-    .prefs { margin-left: 0; }
+    .emergency { margin-left: 0; }
   }
   .confirm-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 45%); }
   .confirm { width: min(440px, 100%); padding: 20px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 35%); }

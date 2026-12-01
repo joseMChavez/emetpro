@@ -174,6 +174,15 @@
         {/each}
       </div>
     </div>
+    <div class="row">
+      <span class="label">{t("settings.density")}</span>
+      <div class="segmented">
+        {#each ["auto", "comfortable", "compact"] as const as d (d)}
+          <button aria-pressed={settings.density === d} onclick={() => setSetting("density", d)}>{t(`density.${d}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <p class="muted small">{t("density.hint")}</p>
     {@render resetButton("interface", "settings.resetInterface")}
   </section>
 

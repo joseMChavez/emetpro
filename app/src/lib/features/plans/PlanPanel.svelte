@@ -432,6 +432,11 @@
   function countLabel(p: Plan): string {
     return t("plans.itemCount", { count: p.items.filter((i) => i.kind !== "section").length });
   }
+
+  /** Mover, quitar y editar los elementos: con «Ordenar» (o al pasar el ratón por una fila). */
+  let arranging = $state(false);
+  /** Exportar, importar, animaciones y notas del plan. */
+  let moreOpen = $state(false);
 </script>
 
 {#snippet planRow(p: Plan)}
@@ -480,58 +485,64 @@
       {/if}
     {/if}
   {:else}
+    <!-- Una sola línea: volver, el nombre y la fecha (se editan ahí mismo), «Ordenar», «⋯» y «Siguiente». Lo que se
+         cambia poco (exportar, importar, animaciones, notas) va en «⋯» (D-034). -->
     <div class="head">
-      <button class="btn ghost" onclick={() => choosePlan(null)}>← {t("plans.all")}</button>
-      <button class="btn ghost" onclick={() => exportPlan(null)} title={t("planfile.exportHint")}>{t("planfile.exportButton")}</button>
-      <button class="btn ghost" onclick={pickImport} title={t("planfile.importHereHint")}>{t("planfile.importHere")}</button>
-      <button class="btn primary next" onclick={prepareNext} disabled={presentable.length === 0}>{t("plans.next")} ▶</button>
-    </div>
-
-    <div class="meta">
+      <button class="btn ghost back" onclick={() => choosePlan(null)} aria-label={t("plans.all")} title={t("plans.all")}>‹</button>
       <input
-        class="field plan-name"
+        class="plan-name"
         value={plan.name}
         onchange={(e) => update({ name: e.currentTarget.value.trim() || t("plans.untitled") })}
         aria-label={t("plans.name")}
         maxlength="80"
       />
       <input
-        class="field"
+        class="plan-date"
         type="date"
         value={plan.date ?? ""}
         onchange={(e) => update({ date: e.currentTarget.value || null })}
         aria-label={t("plans.date")}
       />
+      {#if plan.items.length > 0}
+        <button class="btn ghost small-btn" aria-pressed={arranging} onclick={() => (arranging = !arranging)} title={t("plans.arrangeHint")}>
+          {arranging ? t("plans.arrangeDone") : t("plans.arrange")}
+        </button>
+      {/if}
+      <button class="btn ghost small-btn more" aria-expanded={moreOpen} onclick={() => (moreOpen = !moreOpen)} aria-label={t("plans.more")} title={t("plans.more")}>⋯</button>
+      <button class="btn primary next" onclick={prepareNext} disabled={presentable.length === 0}>{t("plans.next")} ▶</button>
     </div>
-    <label class="anim-row">
-      <span class="muted small">{t("anim.planLabel")}</span>
-      <select class="field compact" value={toChoice(plan.animate)} onchange={(e) => update({ animate: fromChoice(e.currentTarget.value) })}>
-        <option value="inherit">{t("anim.cascade.general")}</option>
-        <option value="on">{t("anim.cascade.on")}</option>
-        <option value="off">{t("anim.cascade.off")}</option>
-      </select>
-    </label>
-    <details class="notes" open={plan.notes !== ""}>
-      <summary class="muted small">{t("plans.notes")}</summary>
-      <textarea
-        class="field"
-        rows="2"
-        value={plan.notes}
-        onchange={(e) => update({ notes: e.currentTarget.value })}
-        placeholder={t("plans.notesPlaceholder")}
-      ></textarea>
-    </details>
+
+    {#if moreOpen}
+      <div class="box more-box">
+        <div class="row">
+          <button class="btn" onclick={() => exportPlan(null)} title={t("planfile.exportHint")}>{t("planfile.exportButton")}</button>
+          <button class="btn" onclick={pickImport} title={t("planfile.importHereHint")}>{t("planfile.importHere")}</button>
+          {#if sectionIds.length > 1}
+            <button class="btn" onclick={foldAll}>{allFolded ? t("plans.unfoldAll") : t("plans.foldAll")}</button>
+          {/if}
+        </div>
+        <label class="anim-row">
+          <span class="label">{t("anim.planLabel")}</span>
+          <select class="field compact" value={toChoice(plan.animate)} onchange={(e) => update({ animate: fromChoice(e.currentTarget.value) })}>
+            <option value="inherit">{t("anim.cascade.general")}</option>
+            <option value="on">{t("anim.cascade.on")}</option>
+            <option value="off">{t("anim.cascade.off")}</option>
+          </select>
+        </label>
+        <label class="field-row">
+          <span class="label">{t("plans.notes")}</span>
+          <textarea class="field" rows="2" value={plan.notes} onchange={(e) => update({ notes: e.currentTarget.value })} placeholder={t("plans.notesPlaceholder")}></textarea>
+        </label>
+        <p class="muted small">{t("plans.hint")}</p>
+      </div>
+    {:else if plan.notes !== ""}
+      <button class="notes-line muted small" onclick={() => (moreOpen = true)} title={plan.notes}>📝 {plan.notes}</button>
+    {/if}
 
     {#if plan.items.length === 0}
       <p class="muted">{t("plans.emptyPlan")}</p>
     {:else}
-      <div class="list-head">
-        <p class="muted small">{t("plans.hint")}</p>
-        {#if sectionIds.length > 1}
-          <button class="btn ghost small-btn" onclick={foldAll}>{allFolded ? t("plans.unfoldAll") : t("plans.foldAll")}</button>
-        {/if}
-      </div>
-      <ol class="items">
+      <ol class="items plan-items" class:arranging title={t("plans.hint")}>
         {#each plan.items as item, i (item.id)}
           {@const issue = problem(item)}
           {@const done = (session.shown[plan.id] ?? []).includes(item.id)}
@@ -570,7 +581,9 @@
                   {/if}
                 </button>
               {/if}
-              <!-- Plegada, su sitio es para el resumen: la animación se cambia con la sección abierta. -->
+              <!-- Plegada, su sitio es para el resumen: la animación se cambia con la sección abierta. Las acciones se
+                   ven al pasar el ratón o con «Ordenar». -->
+              <span class="acts">
               {#if !isFolded}
                 <select
                   class="section-anim"
@@ -590,6 +603,7 @@
               <button class="icon-btn" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("songs.moveUp")}>▲</button>
               <button class="icon-btn" onclick={() => move(i, 1)} disabled={i === plan.items.length - 1} aria-label={t("songs.moveDown")}>▼</button>
               <button class="icon-btn remove" onclick={() => removeItem(item.id)} aria-label={t("plans.remove", { name: item.title })}>✕</button>
+              </span>
             </li>
           {:else if !hidden[i]}
             <li class:chosen={session.current?.id === item.id} class:broken={issue !== null}>
@@ -609,6 +623,7 @@
                 </span>
                 {#if done}<span class="done" title={t("plans.shown")} aria-label={t("plans.shown")}>✓</span>{/if}
               </button>
+              <span class="acts">
               {#if item.kind === "pause"}
                 <button class="icon-btn" onclick={() => editPause(item)} aria-label={t("plans.editPause")} title={t("plans.editPause")}>✎</button>
               {:else if item.kind === "text"}
@@ -617,6 +632,7 @@
               <button class="icon-btn" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("songs.moveUp")}>▲</button>
               <button class="icon-btn" onclick={() => move(i, 1)} disabled={i === plan.items.length - 1} aria-label={t("songs.moveDown")}>▼</button>
               <button class="icon-btn remove" onclick={() => removeItem(item.id)} aria-label={t("plans.remove", { name: title(item) })}>✕</button>
+              </span>
             </li>
           {/if}
         {/each}
@@ -786,11 +802,28 @@
     background: var(--accent-soft);
     font-weight: 600;
   }
-  .actions, .head, .add, .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .head { justify-content: space-between; }
-  .meta { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
-  .plan-name { font-size: 18px; font-weight: 650; }
-  .notes textarea { width: 100%; resize: vertical; margin-top: 6px; box-sizing: border-box; }
+  .actions, .add, .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .head { display: flex; align-items: center; gap: 4px; }
+  .back { min-width: var(--ctl); padding: 0; font-size: 20px; }
+  .plan-name, .plan-date {
+    min-width: 0;
+    min-height: var(--ctl);
+    padding: 0 6px;
+    font: inherit;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+  .plan-name { flex: 1; font-weight: 700; font-size: calc(var(--font) + 1px); text-overflow: ellipsis; }
+  .plan-date { flex: none; width: 8.8em; color: var(--muted); font-size: 13px; }
+  .plan-name:hover, .plan-date:hover { border-color: var(--border); }
+  .plan-name:focus, .plan-date:focus { border-color: var(--accent); outline: none; background: var(--bg); }
+  .more { min-width: var(--ctl); padding: 0; font-size: 18px; }
+  .head .btn[aria-pressed="true"], .head .btn[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
+  .next { flex: none; }
+  .more-box textarea { resize: vertical; }
+  .notes-line { display: block; width: 100%; padding: 2px 6px; font: inherit; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; cursor: pointer; }
   summary { cursor: pointer; }
   .row.end { justify-content: flex-end; }
   .grow { flex: 1; min-width: 0; }
@@ -829,28 +862,29 @@
   .chip:hover { border-color: var(--accent); }
   .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  /* Las acciones de cada fila (editar, mover, quitar) solo al pasar el ratón o con «Ordenar»: así no distraen ni se
+     toca «Quitar» sin querer en el culto, y el título tiene todo el ancho. */
+  .plan-items .acts { display: none; align-items: center; }
+  .plan-items li:hover .acts, .plan-items li:focus-within .acts, .plan-items.arranging .acts { display: flex; }
   .picker { max-height: 320px; overflow-y: auto; }
   li { display: flex; align-items: center; gap: 2px; border: 1px solid transparent; border-radius: 8px; }
   li:hover { background: var(--surface-2); }
   li.chosen { border-color: var(--accent); background: var(--accent-soft); }
   li.broken .name { color: var(--muted); }
   li.broken .sub { color: var(--live); }
-  li.section { margin-top: 8px; border-bottom: 1px solid var(--border); border-radius: 0; }
+  li.section { margin-top: 6px; border-bottom: 1px solid var(--border); border-radius: 0; }
   li.section:hover { background: transparent; }
-  .list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .list-head p { margin: 0; }
-  .list-head .btn { flex: none; }
   .section-title {
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
-    padding: 6px 4px;
+    min-height: calc(var(--row) - 6px);
+    padding: 2px 4px;
     font: inherit;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.04em;
     text-align: left;
@@ -892,9 +926,9 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 46px;
-    padding: 6px 10px;
+    gap: 8px;
+    min-height: var(--row);
+    padding: 2px 8px;
     font: inherit;
     text-align: left;
     color: var(--text);
@@ -903,17 +937,18 @@
     cursor: pointer;
   }
   .item:disabled { cursor: default; }
-  .icon { width: 1.4em; text-align: center; font-size: 17px; }
-  .name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; font-weight: 600; }
+  .icon { width: 1.4em; text-align: center; font-size: 15px; }
+  /* Una línea: el título y, a su lado en gris, el detalle (se corta con «…» si no cabe). */
+  .name { flex: 1; min-width: 0; display: block; overflow: hidden; font-weight: 600; }
   .name, .sub { text-overflow: ellipsis; white-space: nowrap; }
-  .sub { font-weight: 400; overflow: hidden; }
+  .sub { margin-left: 8px; font-weight: 400; overflow: hidden; }
   .done { color: var(--accent); font-weight: 700; }
   .plus { color: var(--accent); font-weight: 700; font-size: 18px; }
-  .small-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+  .small-btn { min-height: calc(var(--ctl) - 2px); padding: 0 10px; font-size: 13px; }
   .icon-btn {
     flex: none;
-    min-width: 36px;
-    min-height: 36px;
+    min-width: calc(var(--row) - 8px);
+    min-height: calc(var(--row) - 8px);
     font: inherit;
     font-size: 13px;
     color: var(--muted);

@@ -83,3 +83,8 @@ export function rebanded(current: Mix | null | undefined, song: Mix | null | und
   }
   return compact(out) ?? {};
 }
+
+/** Las partes quitadas y las suaves, en el orden de PARTS (para decir cómo suena sin abrir el mezclador). */
+export function changedParts(mix: Mix | null | undefined): { off: StemPart[]; low: StemPart[] } {
+  return { off: PARTS.filter((p) => levelOf(mix, p) === "off"), low: PARTS.filter((p) => levelOf(mix, p) === "low") };
+}
