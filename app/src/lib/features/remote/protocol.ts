@@ -123,6 +123,8 @@ export interface RemoteStudio {
   ms?: number;
   /** Cuándo suena cada parte (si la canción tiene partes): el músico ve cuándo entra la suya. */
   activity?: StemActivity | null;
+  /** Quién canta cuándo (D-033), si se preparó en el ensayo: los papeles de la canción y los tramos de cada uno. */
+  voices?: SongVoices | null;
   sections: { id: string; name: string; current: boolean }[];
   /**
    * Se puso otra cosa en pantalla y la canción sigue sonando: su título. `asking`: todavía no se eligió entre
@@ -191,8 +193,17 @@ export interface PhoneChat {
   phrases: string[];
   /** Remoto del músico (D-032): lo que toca, el que pidió (si lo tiene otro) y quién tiene los únicos. */
   instrument?: Instrument | null;
+  /** Si canta, su papel (D-033): «lead», «choir», «solo» o el nombre de uno propio de las canciones. */
+  voice?: string | null;
   claim?: Instrument | null;
   taken?: { instrument: Instrument; name: string }[];
+}
+
+/** Quién canta cuándo en la canción en pantalla (D-033). `name` solo en los papeles propios de la canción. */
+export interface SongVoices {
+  roles: { id: string; name?: string }[];
+  /** Tramos [inicio, fin) en ms de cada papel (los de «todos» incluidos). */
+  runs: Record<string, [number, number][]>;
 }
 
 /** Lo que toca un músico. Como `chat::Instrument` del backend. */
@@ -209,7 +220,9 @@ export type PhoneMessage =
   | { type: "reply"; id: string; reply: number | null }
   | { type: "say"; text: string }
   /** Entra como músico con ese instrumento; null = deja de serlo. */
-  | { type: "play"; instrument: Instrument | null };
+  | { type: "play"; instrument: Instrument | null }
+  /** Qué canta, si canta (D-033); null = sin decir. */
+  | { type: "sing"; voice: string | null };
 
 /** Mensaje del servidor al teléfono. `status` es null hasta que la consola publica por primera vez.
  *  Los de la pizarra (board.ts) y los mensajes con la consola llegan por el mismo WebSocket. */
@@ -225,6 +238,8 @@ export interface ChatPerson {
   since: number;
   /** Lo que toca, si entró como músico. */
   instrument?: Instrument | null;
+  /** Si canta, su papel (D-033). */
+  voice?: string | null;
 }
 
 /** Alguien pidió un instrumento que ya tiene otro. */

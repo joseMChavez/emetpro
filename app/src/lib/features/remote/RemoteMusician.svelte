@@ -8,6 +8,7 @@
   import PhoneMixer from "./PhoneMixer.svelte";
   import { onMount } from "svelte";
   import { clock, cueAt, partOf } from "$lib/features/studio/cues";
+  import { ALL, FIXED_ROLES, fitToVoice, isFixed } from "$lib/features/studio/voices";
 
   let {
     status,
@@ -30,6 +31,27 @@
   } = $props();
 
   const STORAGE = "emetpro-remote-instrument";
+  /** Si canta, qué papel (D-033): «lead», «choir», «solo» o el nombre de uno propio de las canciones. */
+  const VOICE_STORAGE = "emetpro-remote-voice";
+  let chosenVoice = $state<string | null>(readVoice());
+
+  function readVoice(): string | null {
+    try {
+      return localStorage.getItem(VOICE_STORAGE);
+    } catch {
+      return null;
+    }
+  }
+
+  function sing(voice: string) {
+    chosenVoice = voice;
+    try {
+      localStorage.setItem(VOICE_STORAGE, voice);
+    } catch {
+      // Sin almacenamiento: vale mientras la página siga abierta.
+    }
+    send({ type: "sing", voice });
+  }
 
   /** Lo que eligió en este teléfono: al reconectarse (o si se reinició el control remoto) se vuelve a decir. */
   const saved = read();
@@ -65,6 +87,7 @@
     if (!ready || link === sentFor || !chosen) return;
     sentFor = link;
     if (chat?.instrument !== chosen && chat?.claim !== chosen) send({ type: "play", instrument: chosen });
+    if (chosenVoice && chat?.voice !== chosenVoice) send({ type: "sing", voice: chosenVoice });
   });
 
   // La consola lo dejó sin instrumento (lo liberó o se lo dio a otro): que elija otra vez.
@@ -127,7 +150,30 @@
   });
   let position = $derived(anchor.ms + (anchor.playing ? now - anchor.at : 0));
   let part = $derived(partOf(chat?.instrument));
-  let runs = $derived(part && status?.studio?.activity ? status.studio.activity[part] : null);
+  /** Quién canta cuándo, si se preparó en el ensayo (D-033). */
+  let voices = $derived(status?.studio?.voices ?? null);
+  /** Su papel en esta canción: uno fijo, uno propio por su nombre; si la canción no lo tiene, lo de todos. */
+  let roleId = $derived.by(() => {
+    const voice = chat?.voice;
+    if (!voice || !voices) return null;
+    if (isFixed(voice)) return voice;
+    const key = voice.trim().toLowerCase();
+    return voices.roles.find((r) => r.name?.trim().toLowerCase() === key)?.id ?? ALL;
+  });
+  let runs = $derived.by(() => {
+    const activity = status?.studio?.activity ?? null;
+    // Cantante con su papel: lo preparado en el ensayo, ajustado a cuando entra la voz de la pista.
+    if (part === "vocals" && voices && roleId) return fitToVoice(voices.runs[roleId] ?? [], activity?.vocals);
+    return part && activity ? activity[part] : null;
+  });
+  /** Los papeles que puede elegir: los fijos, los propios de la canción en pantalla y el que ya tiene. */
+  let roleOptions = $derived.by(() => {
+    const options = FIXED_ROLES.map((id) => ({ value: id as string, label: t(`voice.role.${id}`) }));
+    for (const r of voices?.roles ?? []) if (r.name) options.push({ value: r.name, label: r.name });
+    const mine = chat?.voice;
+    if (mine && !options.some((o) => o.value.toLowerCase() === mine.toLowerCase())) options.push({ value: mine, label: mine });
+    return options;
+  });
   let cue = $derived(runs ? cueAt(runs, position) : null);
   /** Lo que dura la canción, aproximado por lo último que suena (para la barra). */
   let length = $derived.by(() => {
@@ -158,13 +204,28 @@
       <button class="btn ghost" onclick={cancelClaim} disabled={!online}>{t("musician.cancelClaim")}</button>
     </p>
   {/if}
-  {#if instrument}<p class="muted small">{partNote(instrument)}</p>{/if}
+  {#if instrument}<p class="muted small">{instrument === "vocals" && voices ? t("musician.removedWhereSinging") : partNote(instrument)}</p>{/if}
+  {#if instrument === "vocals"}
+    <!-- Qué canta (D-033): con lo preparado en el ensayo, se le avisa cuándo entra y la voz de la pista se quita
+         solo donde canta. -->
+    <div class="sing" role="radiogroup" aria-label={t("musician.singAs")}>
+      <span class="muted small">{t("musician.singAs")}</span>
+      <div class="roles">
+        {#each roleOptions as option (option.value)}
+          <button class="btn" role="radio" aria-checked={chat?.voice?.toLowerCase() === option.value.toLowerCase()} disabled={!online} onclick={() => sing(option.value)}>{option.label}</button>
+        {/each}
+      </div>
+      {#if !chat?.voice && voices}<p class="notice small">{t("musician.singHint")}</p>{/if}
+    </div>
+  {/if}
 
-  {#if cue && runs}
+  {#if part === "vocals" && voices && roleId && runs?.length === 0}
+    <div class="cue rest" role="status"><strong>{t("cue.notInSong")}</strong></div>
+  {:else if cue && runs}
     <!-- Cuándo le toca: con su parte quitada de la pista, el músico no la oye; se lo dice la pantalla. -->
     <div class="cue {cue.kind}" role="status" aria-live="polite">
       {#if cue.kind === "playing"}
-        <strong>{cue.endsIn !== null ? t("cue.ending", { s: Math.ceil(cue.endsIn / 1000) }) : t("cue.playing")}</strong>
+        <strong>{cue.endsIn !== null ? t("cue.ending", { s: Math.ceil(cue.endsIn / 1000) }) : t(part === "vocals" ? "cue.singing" : "cue.playing")}</strong>
       {:else if cue.kind === "soon"}
         <strong>{t("cue.soon", { s: Math.ceil(cue.in / 1000) })}</strong>
       {:else if cue.kind === "rest"}
@@ -244,6 +305,10 @@
   .track { position: relative; height: 14px; border-radius: 7px; background: var(--surface-2, var(--border)); overflow: hidden; }
   .run { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: 0.75; }
   .head { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: var(--text); }
+  .sing { display: flex; flex-direction: column; gap: 6px; }
+  .roles { display: flex; flex-wrap: wrap; gap: 6px; }
+  .roles .btn { flex: 1 1 auto; min-height: 44px; }
+  .roles .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .lyric { font-size: 20px; font-weight: 600; line-height: 1.35; white-space: pre-line; }
   .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }

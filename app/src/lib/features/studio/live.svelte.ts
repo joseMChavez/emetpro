@@ -9,6 +9,7 @@ import { mixPath } from "./mixer";
 import { expand, trackPath, type Expanded } from "./song";
 import { activeWord, nextStart, slideRanges, slideStarts, step, type Range } from "./timeline";
 import { studio } from "./library.svelte";
+import { gapsFor, hasSingers, type Run } from "./voices";
 
 export const onScreen = $state({
   /** La canción de Media Studio en pantalla, o null. */
@@ -32,6 +33,8 @@ export const onScreen = $state({
   path: null as string | null,
   /** Cuándo suena cada parte (si la canción tiene partes): para avisar al músico cuándo entra (D-032). */
   activity: null as StemActivity | null,
+  /** Donde canta alguien en vivo y la voz de la pista se quita (D-033); vacío si no. */
+  gaps: [] as Run[],
 });
 
 /**
@@ -103,7 +106,7 @@ function hasTrack(song: MediaSong | null): song is MediaSong & { audio: NonNulla
 
 /** La pista de la canción en pantalla según lo elegido: con partes, la de su mezcla; si no, con o sin voz. */
 async function wantedPath(song: MediaSong): Promise<string | null> {
-  if (song.stems && onScreen.mix && !onScreen.mixMissing) return mixPath(song, onScreen.mix);
+  if (song.stems && onScreen.mix && !onScreen.mixMissing) return mixPath(song, onScreen.mix, onScreen.gaps);
   return trackPath(song, onScreen.voiceless);
 }
 
@@ -171,30 +174,67 @@ export async function setLevel(part: StemPart, level: Level): Promise<boolean> {
 
 /** Lo que la banda en vivo quita de la pista (remoto del músico, D-032). Vale para todas las canciones. */
 let band: Mix = {};
+/** Los cantantes presentes y su papel (null = sin decir), D-033. */
+let singers: (string | null)[] = [];
 
 /**
- * Cambió la banda (entró o se fue un músico): las canciones que lleguen ya vienen con su parte quitada o suave, y
- * la que suena cambia en el momento, dejando lo que el operador ya había tocado.
+ * Lo que la banda quita de esta canción. Si en el ensayo se preparó quién canta, la voz de la pista no se quita
+ * entera por haber cantantes: solo donde cantan (`gapsNow`).
  */
-export function setBand(next: Mix) {
-  if (sameMix(next, band)) return;
-  const before = band;
-  band = next;
+function bandFor(song: MediaSong): Mix {
+  if (!hasSingers(song) || band.vocals !== "off") return band;
+  const { vocals: _, ...rest } = band;
+  return rest;
+}
+
+/** Donde cantan los presentes en esta canción, si se preparó en el ensayo. */
+function gapsNow(song: MediaSong): Run[] {
+  return song.stems && song.audio && band.vocals === "off" ? gapsFor(song, song.audio.durationMs, singers) : [];
+}
+
+function sameRuns(a: Run[], b: Run[]): boolean {
+  return a.length === b.length && a.every((r, i) => r[0] === b[i][0] && r[1] === b[i][1]);
+}
+
+/**
+ * Cambió la banda (entró o se fue un músico, o un cantante cambió de papel): las canciones que lleguen ya vienen con
+ * su parte quitada o suave, y la que suena cambia en el momento, dejando lo que el operador ya había tocado.
+ */
+export function setBand(next: Mix, voices: (string | null)[] = []) {
+  if (sameMix(next, band) && voices.length === singers.length && voices.every((v, i) => v === singers[i])) return;
   const song = onScreen.song;
-  if (song && canMix()) applyMix(rebanded(onScreen.mix, songMix(song), before, next));
+  const before = song ? bandFor(song) : band;
+  band = next;
+  singers = voices;
+  if (song && canMix()) applyMix(rebanded(onScreen.mix, songMix(song), before, bandFor(song)), gapsNow(song));
+}
+
+/**
+ * La canción en pantalla se cambió en el editor (en el ensayo no, pero en un caso extraordinario se puede durante el
+ * culto): sus tiempos y quién canta valen al momento, sin volver a enviarla.
+ */
+export function songChanged(song: MediaSong) {
+  if (onScreen.song?.id !== song.id || onScreen.song === song) return;
+  onScreen.song = song;
+  expanded = expand(song);
+  starts = slideStarts(expanded);
+  ranges = slideRanges(expanded, song.audio?.durationMs ?? 0);
+  if (canMix()) applyMix(onScreen.mix ?? {}, gapsNow(song));
 }
 
 /** Pasa a la mezcla `next` en el mismo punto. Devuelve false si no se pudo (sigue la que sonaba). */
-async function applyMix(next: Mix): Promise<boolean> {
+async function applyMix(next: Mix, gaps: Run[] = onScreen.gaps): Promise<boolean> {
   const song = onScreen.song;
   if (!hasTrack(song) || !canMix()) return false;
-  if (sameMix(next, onScreen.mix) || isSilent(next)) return false;
+  if ((sameMix(next, onScreen.mix) && sameRuns(gaps, onScreen.gaps)) || isSilent(next)) return false;
   const turn = ++mixTurn;
   const before = onScreen.mix;
+  const gapsBefore = onScreen.gaps;
   onScreen.mix = next;
+  onScreen.gaps = gaps;
   onScreen.mixing = true;
   try {
-    const path = await mixPath(song, next);
+    const path = await mixPath(song, next, gaps);
     if (turn !== mixTurn || onScreen.song?.id !== song.id || !path) return false;
     if (await switchOnScreen(path)) {
       preloadVoiceToggle(song);
@@ -205,14 +245,17 @@ async function applyMix(next: Mix): Promise<boolean> {
   } finally {
     if (turn === mixTurn) onScreen.mixing = false;
   }
-  if (turn === mixTurn) onScreen.mix = before;
+  if (turn === mixTurn) {
+    onScreen.mix = before;
+    onScreen.gaps = gapsBefore;
+  }
   return false;
 }
 
 /** La misma mezcla con o sin voz, lista de antemano: el cambio más usado en el culto es al instante. */
 function preloadVoiceToggle(song: MediaSong) {
   if (!onScreen.mix) return;
-  mixPath(song, voiceToggled(onScreen.mix))
+  mixPath(song, voiceToggled(onScreen.mix), onScreen.gaps)
     .then((path) => {
       if (path && onScreen.song?.id === song.id) player.preload(path);
     })
@@ -269,7 +312,9 @@ export function follow(content: OutputContent) {
   // Con partes, la mezcla guardada; sin partes, con o sin voz como se guardó.
   const saved = songMix(song);
   // Lo que toca la banda en vivo se quita también de esta canción (si así no quedara en silencio).
-  onScreen.mix = saved && !isSilent(withBand(saved, band)) ? withBand(saved, band) : saved;
+  const withLive = saved && withBand(saved, bandFor(song));
+  onScreen.mix = withLive && !isSilent(withLive) ? withLive : saved;
+  onScreen.gaps = saved ? gapsNow(song) : [];
   onScreen.voiceless = !song.stems && !!song.voiceless && !!song.instrumental;
   onScreen.voicelessMissing = false;
   onScreen.mixMissing = false;

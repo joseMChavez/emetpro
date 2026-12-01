@@ -23,7 +23,7 @@
   import { rememberLive, resume } from "$lib/features/output/history.svelte";
   import type { RemoteCommand } from "$lib/features/remote/protocol";
   import ChatPanel from "$lib/features/remote/ChatPanel.svelte";
-  import { acknowledge, answerText, bandInstruments, chat as chatState, closeNote, decideClaim, gone, incoming, keepWaiting, personName, phrases as chatPhrases, releaseMusician, watchChat } from "$lib/features/remote/chat.svelte";
+  import { acknowledge, answerText, bandInstruments, bandVoices, chat as chatState, closeNote, decideClaim, gone, incoming, keepWaiting, personName, phrases as chatPhrases, releaseMusician, watchChat } from "$lib/features/remote/chat.svelte";
   import { bandMix } from "$lib/features/studio/mix";
   import { layerKey } from "$lib/features/remote/board";
   import { sheetNumber, strokesOf, watchBoard } from "$lib/features/remote/board.svelte";
@@ -35,8 +35,9 @@
   import { screenKey } from "$lib/features/output/history.svelte";
   import StudioTransport from "$lib/features/studio/StudioTransport.svelte";
   import BehindTrack from "$lib/features/studio/BehindTrack.svelte";
-  import { armAutoplay, finishSong, goTo as studioGoTo, keepInBackground, sectionTarget, setBand, setLevel, setVoiceless, toggleLoop, wordOnScreen } from "$lib/features/studio/live.svelte";
+  import { armAutoplay, finishSong, goTo as studioGoTo, keepInBackground, onScreen as studioOnScreen, sectionTarget, setBand, setLevel, setVoiceless, songChanged, toggleLoop, wordOnScreen } from "$lib/features/studio/live.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
+  import { studio as studioLibrary } from "$lib/features/studio/library.svelte";
 
   const MONITOR_POLL_MS = 2000;
   const SETTINGS_ICON = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z";
@@ -459,10 +460,19 @@
     platform.remotePublish(status).catch(() => {});
   });
 
-  // Lo que toca la banda en vivo se quita (o suaviza) de la pista en todas las canciones (D-032).
+  // Lo que toca la banda en vivo se quita (o suaviza) de la pista en todas las canciones (D-032); la voz, solo donde
+  // cantan los presentes si en el ensayo se preparó quién canta (D-033).
   $effect(() => {
     const band = bandMix(bandInstruments());
-    untrack(() => setBand(band));
+    const voices = bandVoices();
+    untrack(() => setBand(band, voices));
+  });
+
+  // La canción en pantalla se cambió en el editor: sus tiempos y quién canta valen al momento (D-033).
+  $effect(() => {
+    const id = studioOnScreen.song?.id;
+    const saved = id ? studioLibrary.songs.find((s) => s.id === id) : undefined;
+    if (saved) untrack(() => songChanged(saved));
   });
 
   // Las frases que el teléfono ofrece para mandar a la consola, en el idioma de la consola.

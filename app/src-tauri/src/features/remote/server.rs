@@ -258,7 +258,10 @@ fn on_phone_message(shared: &Shared, device: &str, role: Role, message: PhoneMes
         PhoneMessage::Play { instrument } if role == Role::Band => {
             shared.chat.update(app, |c| c.play(device, instrument, at), |changed| *changed);
         }
-        PhoneMessage::Play { .. } => {}
+        PhoneMessage::Sing { voice } if role == Role::Band => {
+            shared.chat.update(app, |c| c.sing(device, voice), |changed| *changed);
+        }
+        PhoneMessage::Play { .. } | PhoneMessage::Sing { .. } => {}
     }
 }
 

@@ -251,6 +251,14 @@ export interface OrderEntry {
   id: string;
   section: string;
   timing?: Timing | null;
+  /** Quién canta en esta aparición (D-033): papeles fijos («all», «lead», «choir», «solo») o ids de `MediaSong.voices`. */
+  singers?: string[];
+}
+
+/** Un papel de canto propio de una canción («Solo de Ana»), además de los fijos (D-033). */
+export interface VoiceRole {
+  id: string;
+  name: string;
 }
 
 export interface MediaSong {
@@ -278,6 +286,8 @@ export interface MediaSong {
   stems?: Stems | null;
   /** Cómo suena cada parte; ausente = todas normales (suena la original). */
   mix?: Mix | null;
+  /** Papeles de canto propios de la canción, además de los fijos (D-033). */
+  voices?: VoiceRole[];
 }
 
 /** Las partes de una pista: duran lo mismo que la original y sirven los mismos tiempos. */
@@ -682,7 +692,8 @@ export interface Platform {
    */
   studioPrepare(path: string, names: string[], language: string, prompt: string, listen: boolean, separate: boolean): Promise<PreparedTrack>;
   /** La pista con esa mezcla de las partes (se hace la primera vez y se reutiliza): su ruta para `studioReadAudio`. */
-  studioMix(stems: Stems, mix: Mix): Promise<string>;
+  /** `gaps`: tramos [inicio, fin) en ms en que canta alguien en vivo; ahí se quita la voz de la pista (D-033). */
+  studioMix(stems: Stems, mix: Mix, gaps?: [number, number][]): Promise<string>;
   /** Copia las partes a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
   studioExportStems(stems: Stems, title: string, pickerTitle: string): Promise<number | null>;
   /** Cuándo suena cada parte (se calcula leyendo las partes, un segundo, y se recuerda). */
