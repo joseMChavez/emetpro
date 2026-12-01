@@ -4,8 +4,8 @@
   import { loadLibrary } from "$lib/features/songs/library.svelte";
   import { loadPlans } from "$lib/features/plans/plans.svelte";
   import { platform } from "$lib/platform";
-  import { loadSettings } from "$lib/core/settings.svelte";
-  import { applyTheme, theme } from "$lib/core/theme.svelte";
+  import { loadSettings, settings } from "$lib/core/settings.svelte";
+  import { applyDensity, applyTheme, theme } from "$lib/core/theme.svelte";
 
   // Cualquier error no controlado queda en el registro de la app para poder diagnosticarlo.
   window.addEventListener("error", (e) => {
@@ -32,6 +32,7 @@
       : loadSettings({ migrate: true }).then(() => Promise.all([loadLibrary(), loadPlans()]));
 
   $effect(() => applyTheme(theme.choice));
+  $effect(() => applyDensity(settings.density));
   $effect(() => {
     document.documentElement.lang = i18n.locale;
   });

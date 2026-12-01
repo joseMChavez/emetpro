@@ -160,6 +160,7 @@
 
   async function openChapter(book: number, chapter: number, range: [number, number] | null, prepareVerse?: number) {
     if (!bible) return;
+    showNumbers = prepareVerse === undefined && range === null;
     try {
       const [verses, second] = await Promise.all([platform.getChapter(bible.id, book, chapter), secondChapter(book, chapter)]);
       view = { step: "verses", book, chapter, verses, second, range };
@@ -236,7 +237,11 @@
   function clickVerse(verse: Verse) {
     const content = verseContent(verse);
     if (content) onprepare(content);
+    showNumbers = false;
   }
+
+  /** La cuadrícula de números del capítulo: abierta al llegar, plegada al elegir un versículo. */
+  let showNumbers = $state(true);
 
   function doubleClickVerse(verse: Verse) {
     const content = verseContent(verse);
@@ -280,7 +285,8 @@
     </div>
   {:else}
     <div class="top">
-      <div class="versions" role="group" aria-label={t("bible.version")}>
+      <!-- Las ayudas (cómo poner dos versiones, derechos) van en la etiqueta de cada versión, no en el panel (D-034). -->
+      <div class="versions" role="group" aria-label={t("bible.version")} title={t(secondBible ? "bible.dualOn" : "bible.versionsHint")}>
         {#each groups as group (group.label)}
           {#if groups.length > 1}<span class="lang">{group.label}</span>{/if}
           {#each group.items as b (b.id)}
@@ -300,10 +306,6 @@
         {/each}
         <button class="version-chip add" onclick={importBibles} title={t("bible.import")} aria-label={t("bible.import")}>+</button>
       </div>
-      <p class="muted small">{t(secondBible ? "bible.dualOn" : "bible.versionsHint")}</p>
-      {#each [bible, secondBible].filter((b) => b && !b.copyright) as b (b!.id)}
-        <p class="no-copyright-note">{b!.abbreviation}: {t("bible.noCopyright")}</p>
-      {/each}
 
       <form class="search" onsubmit={submit}>
         <input
@@ -373,12 +375,14 @@
             {#if secondBible}<span class="dual" title={t("bible.dualHint")}>{bible?.abbreviation} + {secondBible.abbreviation}</span>{/if}
           </h3>
           <div class="nav">
+            <button class="btn ghost" aria-pressed={showNumbers} onclick={() => (showNumbers = !showNumbers)} title={t("bible.numbersHint")}># {t("bible.numbers")}</button>
             <button class="btn ghost" onclick={() => goChapter(-1)} disabled={!adjacentChapter(-1)}>{t("bible.prevChapter")}</button>
             <button class="btn ghost" onclick={() => goChapter(1)} disabled={!adjacentChapter(1)}>{t("bible.nextChapter")}</button>
           </div>
         </div>
-        <p class="muted small">{t("bible.chooseVerse")} — {t("bible.hint")}</p>
-        <div class="grid numbers compact">
+        <!-- Los números para saltar; al elegir un versículo se pliegan y queda sitio para leer (# los vuelve a abrir). -->
+        {#if showNumbers}
+        <div class="grid numbers compact" title="{t('bible.chooseVerse')} — {t('bible.hint')}">
           {#each view.verses as verse (verse.number)}
             {@const ref = refText(view.book, view.chapter, verse.number)}
             <button
@@ -390,7 +394,8 @@
             >{verse.number}</button>
           {/each}
         </div>
-        <ol class="verses" bind:this={verseList}>
+        {/if}
+        <ol class="verses" bind:this={verseList} title={t("bible.hint")}>
           {#each view.verses as verse (verse.number)}
             {@const ref = refText(view.book, view.chapter, verse.number)}
             <li data-verse={verse.number}>
@@ -435,11 +440,11 @@
 </div>
 
 <style>
-  .bible { display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; }
-  .top { display: flex; flex-direction: column; gap: 10px; }
+  .bible { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; height: 100%; }
+  .top { display: flex; flex-direction: column; gap: var(--gap); }
   .empty { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; padding: 8px 0; }
   .search { display: flex; gap: 8px; align-items: flex-end; }
-  .search .field { min-height: 44px; font-size: 16px; }
+  .search .field { min-height: calc(var(--field) + 2px); }
   .versions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .lang { width: 100%; font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .lang:not(:first-child) { margin-top: 4px; }
@@ -447,7 +452,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 38px;
+    min-height: var(--ctl);
     padding: 0 12px;
     font: inherit;
     font-weight: 700;
@@ -460,7 +465,7 @@
   }
   .version-chip:hover { border-color: var(--accent); }
   .version-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  .version-chip.add { min-width: 38px; justify-content: center; padding: 0; font-size: 18px; font-weight: 500; color: var(--muted); }
+  .version-chip.add { min-width: var(--ctl); justify-content: center; padding: 0; font-size: 18px; font-weight: 500; color: var(--muted); }
   .order {
     display: inline-grid;
     place-items: center;
@@ -472,7 +477,6 @@
     color: var(--accent);
   }
   .flag { color: var(--live); }
-  .no-copyright-note { font-size: 12.5px; padding: 6px 10px; border-left: 3px solid var(--live); background: var(--surface-2); border-radius: 0 6px 6px 0; }
   .version-chip[aria-pressed="true"] .flag { color: inherit; }
   .suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
@@ -502,7 +506,7 @@
   .crumb:hover { background: var(--surface-2); }
   .crumb.current { color: var(--text); cursor: default; }
 
-  .results { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; flex: 1; padding-right: 2px; }
+  .results { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; overflow: auto; flex: 1; padding-right: 2px; }
   .section { font-size: 14px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .grid { display: grid; gap: 6px; }
   /* Las rejillas ganan columnas solas al ampliar el panel. */
@@ -510,8 +514,8 @@
   .grid.numbers { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
   .grid.numbers.compact { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .cell {
-    min-height: 44px;
-    padding: 6px 8px;
+    min-height: calc(var(--ctl) + 4px);
+    padding: 4px 8px;
     font: inherit;
     font-weight: 550;
     color: var(--text);
@@ -525,13 +529,13 @@
   }
   .cell:hover { border-color: var(--accent); background: var(--accent-soft); }
   .cell.book { text-align: left; }
-  .cell.number { font-variant-numeric: tabular-nums; font-size: 16px; }
-  .compact .cell.number { min-height: 38px; font-size: 15px; }
+  .cell.number { font-variant-numeric: tabular-nums; font-size: calc(var(--font) + 1px); }
+  .compact .cell.number { min-height: var(--ctl); font-size: var(--font); }
   .cell.prepared { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
   .cell.live { border-color: var(--live); background: var(--live-soft); box-shadow: inset 0 0 0 1px var(--live); }
 
   .chapter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .chapter-head h3 { font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .chapter-head h3 { font-size: calc(var(--font) + 3px); display: flex; align-items: center; gap: 8px; }
   .dual {
     font-size: 12px;
     font-weight: 700;
@@ -540,16 +544,17 @@
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .nav { display: flex; gap: 4px; }
+  .nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  .nav .btn[aria-pressed="true"] { background: var(--accent-soft); }
   .verses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .verse {
     width: 100%;
     display: flex;
     gap: 10px;
     align-items: baseline;
-    padding: 8px 10px;
+    padding: calc(var(--pad) - 4px) 8px;
     font: inherit;
-    font-size: 15.5px;
+    font-size: calc(var(--font) + 0.5px);
     line-height: 1.5;
     text-align: left;
     color: var(--text);

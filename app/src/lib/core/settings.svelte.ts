@@ -4,7 +4,7 @@
 import type { Locale } from "$lib/i18n/index.svelte";
 import type { Message } from "$lib/core/messages";
 import { platform, type OutputStyle, type StoreProblem, type StoredSettings } from "$lib/platform";
-import type { ThemeChoice } from "$lib/core/theme.svelte";
+import type { DensityChoice, ThemeChoice } from "$lib/core/theme.svelte";
 
 const isString = (v: unknown): v is string => typeof v === "string";
 const isStringOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
@@ -14,6 +14,12 @@ const SCHEMA = {
   /** null = el idioma del sistema. */
   locale: { initial: null as Locale | null, valid: isStringOrNull },
   theme: { initial: "system" as ThemeChoice, valid: (v: unknown) => v === "system" || v === "light" || v === "dark" },
+  /** Tamaño de los controles de la consola. */
+  density: { initial: "auto" as DensityChoice, valid: (v: unknown) => v === "auto" || v === "comfortable" || v === "compact" },
+  /** Bloques plegables de «En pantalla» y «Vista previa» abiertos (por su id). */
+  stageOpen: { initial: ["slides"] as string[], valid: (v: unknown) => Array.isArray(v) && v.every(isString) },
+  /** Las diapositivas en tira ("list") o todas a la vez ("grid"). */
+  slideView: { initial: "list" as "list" | "grid", valid: (v: unknown) => v === "list" || v === "grid" },
   /** Pestaña de Proyección abierta (la consola comprueba que exista). */
   tab: { initial: "bible", valid: isString },
   view: { initial: "projection" as "projection" | "stream", valid: (v: unknown) => v === "projection" || v === "stream" },
@@ -63,7 +69,7 @@ const KEYS = Object.keys(SCHEMA) as SettingKey[];
 
 /** Grupos que se pueden restablecer por separado en la vista de Ajustes. */
 export const SECTIONS = {
-  interface: ["locale", "theme", "tab", "view", "expanded", "plan"],
+  interface: ["locale", "theme", "density", "tab", "view", "expanded", "plan", "stageOpen", "slideView"],
   projection: ["outputStyle", "confirmSend"],
   bible: ["bible", "bible2", "hiddenBibles"],
   stream: ["obsTextSource", "obsWaitMessage", "obsAutoConnect"],

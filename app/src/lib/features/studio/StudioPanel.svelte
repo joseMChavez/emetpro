@@ -129,6 +129,9 @@
     deleteStudioSong(id);
     confirmDelete = null;
   }
+
+  /** La canción con su menú «⋯» abierto (exportar, quitar). */
+  let menuFor = $state<string | null>(null);
 </script>
 
 <div class="studio-panel">
@@ -162,20 +165,27 @@
               </span>
               <!-- Con texto, no solo color: se distingue sin ver colores. -->
               <span class="badge" class:track={song.mode === "track"}>{t(song.mode === "track" ? "studio.badge.track" : "studio.badge.live")}</span>
+              {#if song.stems}<span class="badge track" title={t("studio.badge.stemsHint")}>{t("studio.badge.stems")}</span>{/if}
               {#if song.mode === "track" && !song.order.some((e) => e.timing)}
                 <span class="badge warn">{t("studio.badge.unsynced")}</span>
               {/if}
             </button>
+            <!-- Las acciones de cada canción al pasar el ratón; exportar y quitar, dentro de «⋯» (D-034). -->
+            <span class="acts" class:open={menuFor === song.id}>
             {#if openPlan.id}
               <button class="btn ghost small-btn" class:on={added.has(song.id)} onclick={() => addToPlan(song)} title={t("songs.addToPlanHint")}>
                 {added.has(song.id) ? t("songs.inPlan") : t("songs.addToPlan")}
               </button>
             {/if}
-            <button class="btn ghost small-btn" onclick={() => exportSong(song)} disabled={exportingId !== null} title={t("studio.exportHint")}>{t("planfile.exportButton")}</button>
             <button class="btn ghost small-btn" onclick={() => startEdit(song)}>{t("studio.edit")}</button>
-            <button class="icon-btn remove" class:confirm={confirmDelete === song.id} onclick={() => remove(song.id)} aria-label={t("studio.delete", { title: song.title })} title={t("studio.delete", { title: song.title })}>
-              {confirmDelete === song.id ? t("studio.confirmDelete") : "✕"}
-            </button>
+            {#if menuFor === song.id}
+              <button class="btn ghost small-btn" onclick={() => exportSong(song)} disabled={exportingId !== null} title={t("studio.exportHint")}>{t("planfile.exportButton")}</button>
+              <button class="icon-btn remove" class:confirm={confirmDelete === song.id} onclick={() => remove(song.id)} aria-label={t("studio.delete", { title: song.title })} title={t("studio.delete", { title: song.title })}>
+                {confirmDelete === song.id ? t("studio.confirmDelete") : "✕"}
+              </button>
+            {/if}
+            <button class="icon-btn" aria-expanded={menuFor === song.id} onclick={() => { menuFor = menuFor === song.id ? null : song.id; confirmDelete = null; }} aria-label={t("plans.moreRow", { name: song.title })} title={t("plans.moreRow", { name: song.title })}>⋯</button>
+            </span>
           </li>
         {/each}
       </ul>
@@ -184,23 +194,25 @@
 </div>
 
 <style>
-  .studio-panel { display: flex; flex-direction: column; gap: 10px; }
+  .studio-panel { display: flex; flex-direction: column; gap: var(--gap); }
   .actions { display: flex; gap: 8px; }
   .search { flex: 1; min-width: 0; }
-  .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .acts { display: none; align-items: center; gap: 2px; }
+  li:hover .acts, li:focus-within .acts, .acts.open { display: flex; }
   li { display: flex; align-items: center; gap: 2px; border: 1px solid transparent; border-radius: 8px; }
   li:hover { background: var(--surface-2); }
   li.chosen { border-color: var(--accent); background: var(--accent-soft); }
-  .item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 10px; font: inherit; text-align: left; color: var(--text); background: transparent; border: 0; cursor: pointer; }
-  .name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .sub { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 2px 8px; font: inherit; text-align: left; color: var(--text); background: transparent; border: 0; cursor: pointer; }
+  .name { flex: 1; min-width: 0; display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { margin-left: 8px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badge { flex: none; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
   .badge.track { color: var(--accent); border-color: var(--accent); }
   .badge.warn { color: var(--warn-text); background: var(--warn-bg); border-color: transparent; }
-  .small-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+  .small-btn { min-height: calc(var(--ctl) - 2px); padding: 0 10px; font-size: 13px; }
   .small-btn.on { color: var(--accent); }
   .notice { margin: 0; padding: 6px 10px; border-radius: 8px; color: var(--accent); background: var(--accent-soft); font-weight: 600; overflow-wrap: anywhere; }
-  .icon-btn { flex: none; min-width: 36px; min-height: 36px; font: inherit; font-size: 13px; color: var(--muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
+  .icon-btn { flex: none; min-width: calc(var(--row) - 6px); min-height: calc(var(--row) - 6px); font: inherit; font-size: 13px; color: var(--muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
   .icon-btn.remove:hover, .icon-btn.confirm { color: var(--live); background: var(--live-soft); }
   .icon-btn.confirm { padding: 0 10px; font-weight: 650; }
 </style>
