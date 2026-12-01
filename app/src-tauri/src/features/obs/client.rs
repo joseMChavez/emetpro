@@ -9,7 +9,7 @@ use obws::Client;
 use obws::common::{Alignment, BoundsType};
 use obws::requests::inputs::{Create as CreateInput, InputId, SetSettings};
 use obws::requests::scene_items::{
-    Bounds, CreateSceneItem, Id as SceneItemLookup, Position, SceneItemTransform, SetEnabled, SetTransform,
+    Bounds, CreateSceneItem, Id as SceneItemLookup, Position, SceneItemTransform, SetEnabled, SetIndex, SetTransform,
 };
 use obws::requests::sources::{SourceId, TakeScreenshot};
 use serde::Serialize;
@@ -19,6 +19,9 @@ pub const SCENE_CAMERA: &str = "EmetPro · Cámara";
 pub const SCENE_CAMERA_TEXT: &str = "EmetPro · Cámara + texto";
 pub const SCENE_WAIT: &str = "EmetPro · Espera";
 const SCENES: [&str; 3] = [SCENE_CAMERA, SCENE_CAMERA_TEXT, SCENE_WAIT];
+/// Lo que se ve en la pantalla del templo, como imagen a pantalla completa. Se crea la primera vez que se usa.
+pub const SCENE_SCREEN: &str = "EmetPro · Pantalla";
+const CAMERA_SCENES: [&str; 2] = [SCENE_CAMERA, SCENE_CAMERA_TEXT];
 
 const INPUT_CAMERA: &str = "EmetPro · Cámara (dispositivo)";
 const INPUT_BAND: &str = "EmetPro · Banda";
@@ -27,6 +30,15 @@ const INPUT_CREDIT: &str = "EmetPro · Créditos";
 const INPUT_WAIT_BG: &str = "EmetPro · Fondo de espera";
 const INPUT_WAIT_TEXT: &str = "EmetPro · Texto de espera";
 const INPUTS: [&str; 6] = [INPUT_CAMERA, INPUT_BAND, INPUT_TEXT, INPUT_CREDIT, INPUT_WAIT_BG, INPUT_WAIT_TEXT];
+const INPUT_SCREEN: &str = "EmetPro · Imagen de la pantalla";
+/// Las cámaras que crea «Buscar cámaras», una por dispositivo: «EmetPro · Cámara · <nombre>».
+const CAMERA_PREFIX: &str = "EmetPro · Cámara · ";
+
+/// Clases de fuente de OBS que son cámaras: las de captura de vídeo de cada sistema y NDI.
+const CAMERA_KINDS: [&str; 6] = ["v4l2_input", "dshow_input", "macos-avcapture", "av_capture_input_v2", "av_capture_input", "ndi_source"];
+/// Las que tienen una lista de dispositivos a elegir (NDI no: sus fuentes se eligen en OBS).
+const CAPTURE_KINDS: [&str; 5] = ["v4l2_input", "dshow_input", "macos-avcapture", "av_capture_input_v2", "av_capture_input"];
+const CAMERA_SHOT_WIDTH: u32 = 320;
 
 /// Prefijo de las escenas y fuentes que creaba la app cuando se llamaba Selah (hasta la 0.8).
 const LEGACY_PREFIX: &str = "Selah · ";
@@ -97,10 +109,22 @@ pub struct Status {
     pub destination: Option<Destination>,
 }
 
+/// Una cámara de OBS (una fuente de tipo cámara), de EmetPro o del usuario.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Camera {
-    pub id: String,
-    pub name: String,
+    /// Nombre de la fuente en OBS: con él se elige y se pide su imagen.
+    pub input: String,
+    pub kind: String,
+    /// Es la que se ve en las escenas de cámara de EmetPro.
+    pub on_air: bool,
+}
+
+/// Lo que hizo «Buscar cámaras».
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CamerasFound {
+    pub added: usize,
 }
 
 // --- Detección, preparación y arranque (sin conexión) ---
@@ -336,7 +360,7 @@ pub async fn status(client: &Client) -> obws::error::Result<Status> {
         emetpro_ready: SCENES.iter().all(|s| names.iter().any(|n| n == s)),
         scenes: names,
         text_sources,
-        has_camera: inputs.iter().any(|i| i.id.name == INPUT_CAMERA),
+        has_camera: inputs.iter().any(|i| is_camera_kind(&i.kind)),
         streaming: StreamInfo {
             active: stream.active,
             reconnecting: stream.reconnecting,
@@ -540,22 +564,167 @@ pub async fn set_scene(client: &Client, scene: &str) -> obws::error::Result<()> 
     client.scenes().set_current_program_scene(scene).await
 }
 
+fn is_camera_kind(kind: &str) -> bool {
+    CAMERA_KINDS.contains(&kind)
+}
+
+/// Las fuentes de tipo cámara que hay en OBS, en el orden de OBS, con la que está al aire en las escenas de EmetPro.
 pub async fn cameras(client: &Client) -> obws::error::Result<Vec<Camera>> {
     let inputs = client.inputs().list(None).await?;
-    let Some(input) = inputs.iter().find(|i| i.id.name == INPUT_CAMERA) else { return Ok(Vec::new()) };
-    let items = client.inputs().properties_list_property_items(InputId::Name(INPUT_CAMERA), camera_property(&input.kind)).await?;
-    Ok(items
+    let on_air = camera_on_air(client).await;
+    Ok(inputs
         .into_iter()
-        .filter(|i| i.enabled)
-        .filter_map(|i| Some(Camera { id: i.value.as_str()?.to_string(), name: i.name }))
+        .filter(|i| is_camera_kind(&i.kind))
+        .map(|i| Camera { on_air: on_air.as_deref() == Some(i.id.name.as_str()), input: i.id.name, kind: i.kind })
         .collect())
 }
 
-pub async fn set_camera(client: &Client, device: &str) -> obws::error::Result<()> {
+/// La cámara visible en «EmetPro · Cámara» (la de más arriba si hubiera varias).
+async fn camera_on_air(client: &Client) -> Option<String> {
+    let items = client.scene_items().list(SCENE_CAMERA.into()).await.ok()?;
+    let mut items: Vec<_> = items.into_iter().filter(|i| i.input_kind.as_deref().is_some_and(is_camera_kind)).collect();
+    items.sort_by_key(|i| std::cmp::Reverse(i.index));
+    for item in items {
+        if client.scene_items().enabled(SCENE_CAMERA.into(), item.id).await.unwrap_or(false) {
+            return Some(item.source_name);
+        }
+    }
+    None
+}
+
+/// Crea una fuente por cada cámara conectada que todavía no tenga una, dentro de las escenas de cámara de EmetPro
+/// (ocultas: se ve solo la elegida). Usa la lista de dispositivos de una cámara que ya exista (la de «Preparar OBS»).
+pub async fn find_cameras(client: &Client) -> obws::error::Result<CamerasFound> {
+    let video = client.config().video_settings().await?;
+    let (w, h) = (video.base_width as f32, video.base_height as f32);
     let inputs = client.inputs().list(None).await?;
-    let Some(input) = inputs.iter().find(|i| i.id.name == INPUT_CAMERA) else { return Ok(()) };
-    let settings = json!({ camera_property(&input.kind): device });
-    client.inputs().set_settings(SetSettings { input: InputId::Name(INPUT_CAMERA), settings: &settings, overlay: Some(true) }).await
+    let Some(base) = inputs.iter().find(|i| CAPTURE_KINDS.contains(&i.kind.as_str())) else {
+        return Ok(CamerasFound { added: 0 });
+    };
+    let kind = base.kind.clone();
+    let property = camera_property(&kind);
+    let devices = client.inputs().properties_list_property_items(InputId::Name(&base.id.name), property).await?;
+
+    // Dispositivos que ya usa alguna fuente, y las fuentes sin dispositivo: OBS no elige uno solo (en Linux la
+    // cámara queda sin imagen), así que se les da el primero libre antes de crear otras.
+    let mut used = Vec::new();
+    let mut empty = Vec::new();
+    for input in inputs.iter().filter(|i| i.kind == kind) {
+        let settings = client.inputs().settings::<Value>(InputId::Name(&input.id.name)).await?.settings;
+        match settings[property].as_str() {
+            Some(device) if !device.is_empty() => used.push(device.to_string()),
+            _ => empty.push(input.id.name.clone()),
+        }
+    }
+
+    let mut names: Vec<String> = inputs.iter().map(|i| i.id.name.clone()).collect();
+    let mut added = 0;
+    for device in devices.iter().filter(|d| d.enabled) {
+        let Some(id) = device.value.as_str() else { continue };
+        if used.iter().any(|u| u == id) {
+            continue;
+        }
+        used.push(id.to_string());
+        if !empty.is_empty() {
+            let input = empty.remove(0);
+            let settings = json!({ property: id });
+            client.inputs().set_settings(SetSettings { input: InputId::Name(&input), settings: &settings, overlay: Some(true) }).await?;
+            added += 1;
+            continue;
+        }
+        let name = unique_name(&names, &format!("{CAMERA_PREFIX}{}", device.name));
+        let created = client
+            .inputs()
+            .create(CreateInput { scene: SCENE_CAMERA.into(), input: &name, kind: &kind, settings: Some(json!({ property: id })), enabled: Some(false) })
+            .await?;
+        put_camera(client, SCENE_CAMERA, created.scene_item_id, w, h, false).await?;
+        let item = client
+            .scene_items()
+            .create(CreateSceneItem { scene: SCENE_CAMERA_TEXT.into(), source: SourceId::Name(&name), enabled: Some(false) })
+            .await?;
+        put_camera(client, SCENE_CAMERA_TEXT, item, w, h, false).await?;
+        names.push(name);
+        added += 1;
+    }
+    Ok(CamerasFound { added })
+}
+
+/// Un nombre de fuente que no esté en uso: «… (2)», «… (3)»… si ya existe.
+fn unique_name(taken: &[String], wanted: &str) -> String {
+    if !taken.iter().any(|t| t == wanted) {
+        return wanted.to_string();
+    }
+    (2..).map(|n| format!("{wanted} ({n})")).find(|c| !taken.iter().any(|t| t == c)).unwrap_or_default()
+}
+
+/// La cámara a pantalla completa, al fondo de la escena (debajo de la banda y el texto) y visible o no.
+async fn put_camera(client: &Client, scene: &str, item_id: i64, w: f32, h: f32, enabled: bool) -> obws::error::Result<()> {
+    place(client, scene, item_id, 0.0, 0.0, Some((w, h)), Alignment::TOP | Alignment::LEFT).await?;
+    client.scene_items().set_index(SetIndex { scene: scene.into(), item_id, index: 0 }).await?;
+    set_item_visible(client, scene, item_id, enabled).await
+}
+
+/// Pone esa cámara en las escenas de cámara de EmetPro (solo se ve ella) y, si al aire había otra escena, pasa a
+/// «EmetPro · Cámara». Sirve también para una cámara del usuario: se añade a esas escenas la primera vez.
+pub async fn set_camera(client: &Client, input: &str) -> obws::error::Result<()> {
+    let video = client.config().video_settings().await?;
+    let (w, h) = (video.base_width as f32, video.base_height as f32);
+    for scene in CAMERA_SCENES {
+        let items = client.scene_items().list(scene.into()).await?;
+        if !items.iter().any(|i| i.source_name == input) {
+            let id = client.scene_items().create(CreateSceneItem { scene: scene.into(), source: SourceId::Name(input), enabled: Some(true) }).await?;
+            put_camera(client, scene, id, w, h, true).await?;
+        }
+        for item in client.scene_items().list(scene.into()).await? {
+            if item.input_kind.as_deref().is_some_and(is_camera_kind) {
+                set_item_visible(client, scene, item.id, item.source_name == input).await?;
+            }
+        }
+    }
+    let program = client.scenes().current_program_scene().await?.id.name;
+    if !CAMERA_SCENES.contains(&program.as_str()) {
+        client.scenes().set_current_program_scene(SCENE_CAMERA).await?;
+    }
+    Ok(())
+}
+
+/// Lo que ve cada cámara ahora, pequeño, como data URL JPEG (None si OBS no pudo dar su imagen).
+pub async fn camera_shots(client: &Client, inputs: &[String]) -> Vec<Option<String>> {
+    let mut shots = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let shot = TakeScreenshot {
+            source: SourceId::Name(input),
+            format: "jpg",
+            width: Some(CAMERA_SHOT_WIDTH),
+            height: None,
+            compression_quality: Some(60),
+        };
+        shots.push(client.sources().take_screenshot(shot).await.ok());
+    }
+    shots
+}
+
+/// Pone la imagen (un archivo que guardó EmetPro) a pantalla completa en «EmetPro · Pantalla», creándola si falta.
+/// Con `switch`, además la pone al aire; si no, solo se renueva la imagen (seguir la pantalla del templo).
+pub async fn show_screen(client: &Client, file: &str, switch: bool) -> obws::error::Result<()> {
+    let video = client.config().video_settings().await?;
+    let (w, h) = (video.base_width as f32, video.base_height as f32);
+    let scenes: Vec<String> = client.scenes().list().await?.scenes.into_iter().map(|s| s.id.name).collect();
+    if !scenes.iter().any(|s| s == SCENE_SCREEN) {
+        client.scenes().create(SCENE_SCREEN).await?;
+    }
+    let inputs: Vec<String> = client.inputs().list(None).await?.into_iter().map(|i| i.id.name).collect();
+    let settings = json!({ "file": file, "unload": false });
+    let had = inputs.iter().any(|i| i == INPUT_SCREEN);
+    let item = ensure_item(client, &inputs, SCENE_SCREEN, INPUT_SCREEN, "image_source", settings.clone()).await?;
+    if had {
+        client.inputs().set_settings(SetSettings { input: InputId::Name(INPUT_SCREEN), settings: &settings, overlay: Some(true) }).await?;
+    }
+    place(client, SCENE_SCREEN, item, 0.0, 0.0, Some((w, h)), Alignment::TOP | Alignment::LEFT).await?;
+    if switch {
+        client.scenes().set_current_program_scene(SCENE_SCREEN).await?;
+    }
+    Ok(())
 }
 
 /// Imagen de lo que está saliendo en la emisión, como data URL JPEG.
@@ -585,6 +754,45 @@ pub async fn set_destination(client: &Client, server: &str, key: &str) -> obws::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Contra un OBS de verdad, abierto y con el WebSocket activo (se lee su configuración como siempre: usar un
+    /// XDG_CONFIG_HOME de prueba). `EMETPRO_OBS_IMAGE` es una imagen para «EmetPro · Pantalla».
+    /// cargo test obs_real -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn obs_real() {
+        tauri::async_runtime::block_on(async {
+            let client = connect().await.unwrap_or_else(|_| panic!("sin conexión con OBS"));
+            setup(&client, "En breve").await.unwrap();
+            let found = find_cameras(&client).await.unwrap();
+            let cams = cameras(&client).await.unwrap();
+            println!("añadidas: {}; cámaras: {:?}", found.added, cams.iter().map(|c| (&c.input, &c.kind, c.on_air)).collect::<Vec<_>>());
+            assert!(!cams.is_empty());
+            let last = cams.last().unwrap().input.clone();
+            set_camera(&client, &last).await.unwrap();
+            let after = cameras(&client).await.unwrap();
+            assert_eq!(after.iter().filter(|c| c.on_air).map(|c| c.input.clone()).collect::<Vec<_>>(), vec![last.clone()]);
+            // Otra vez: no se duplica nada.
+            assert_eq!(find_cameras(&client).await.unwrap().added, 0);
+            let names: Vec<String> = after.iter().map(|c| c.input.clone()).collect();
+            let shots = camera_shots(&client, &names).await;
+            println!("miniaturas: {:?}", shots.iter().map(|s| s.as_ref().map(|x| x.len())).collect::<Vec<_>>());
+            if let Ok(image) = std::env::var("EMETPRO_OBS_IMAGE") {
+                show_screen(&client, &image, true).await.unwrap();
+                assert_eq!(client.scenes().current_program_scene().await.unwrap().id.name, SCENE_SCREEN);
+                let shot = preview(&client).await.unwrap().unwrap();
+                println!("programa (Pantalla): {} bytes", shot.len());
+                std::fs::write(std::env::var("EMETPRO_OBS_SHOT").unwrap_or("/dev/null".into()), shot).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn nombres_de_camara_sin_repetir() {
+        let taken = vec!["EmetPro · Cámara · USB".to_string(), "EmetPro · Cámara · USB (2)".to_string()];
+        assert_eq!(unique_name(&taken, "EmetPro · Cámara · HD"), "EmetPro · Cámara · HD");
+        assert_eq!(unique_name(&taken, "EmetPro · Cámara · USB"), "EmetPro · Cámara · USB (3)");
+    }
 
     #[test]
     fn reconoce_el_modo_seguro_en_el_registro() {

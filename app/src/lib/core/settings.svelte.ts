@@ -35,6 +35,8 @@ const SCHEMA = {
   obsWaitMessage: { initial: "", valid: isString },
   /** Preguntar antes de mostrar algo en la pantalla que ve la congregación. */
   confirmSend: { initial: true, valid: isBoolean },
+  /** La imagen de «EmetPro · Pantalla» se renueva sola cuando cambia la pantalla del templo (apagado: copia fija). */
+  obsFollowScreen: { initial: false, valid: isBoolean },
   /** Conectar con OBS al abrir EmetPro si ya está abierto. */
   obsAutoConnect: { initial: true, valid: isBoolean },
   /** Servidor del control remoto encendido; se vuelve a encender al abrir EmetPro. */
@@ -66,7 +68,7 @@ export const SECTIONS = {
   interface: ["locale", "theme", "tab", "view", "expanded", "plan"],
   projection: ["outputStyle", "confirmSend"],
   bible: ["bible", "bible2", "hiddenBibles"],
-  stream: ["obsTextSource", "obsWaitMessage", "obsAutoConnect"],
+  stream: ["obsTextSource", "obsWaitMessage", "obsAutoConnect", "obsFollowScreen"],
   remote: ["remoteEnabled", "remoteNotes", "remotePhrases", "remoteNotify"],
 } satisfies Record<string, SettingKey[]>;
 

@@ -11,7 +11,21 @@ export const SCENES = {
   camera: "EmetPro · Cámara",
   cameraText: "EmetPro · Cámara + texto",
   wait: "EmetPro · Espera",
+  screen: "EmetPro · Pantalla",
 } as const;
+
+/** Columnas de la cuadrícula de cámaras: 1, 2 y 3 en fila; 4 en 2×2; 5–6 en 3×2; 7–9 en 3×3; más, de 4 en 4. */
+export function cameraColumns(count: number): number {
+  if (count <= 3) return Math.max(1, count);
+  if (count === 4) return 2;
+  if (count <= 9) return 3;
+  return 4;
+}
+
+/** Nombre corto de una cámara: sin el «EmetPro · Cámara · » de las que crea EmetPro. */
+export function cameraName(input: string): string {
+  return input.replace(/^EmetPro · Cámara · /, "").replace(/^EmetPro · /, "");
+}
 
 export const obs = $state({
   detection: null as ObsDetection | null,
