@@ -309,6 +309,18 @@ export interface MediaSong {
   mix?: Mix | null;
   /** Papeles de canto propios de la canción, además de los fijos (D-033). */
   voices?: VoiceRole[];
+  /** El pulso de la pista (detectado y corregible), para el clic y la cuenta del músico (D-037). */
+  beat?: SongBeat | null;
+}
+
+/** Dónde cae cada tiempo de la pista y cuál es el «1» de cada compás. */
+export interface SongBeat {
+  /** Cada tiempo (ms desde el principio de la pista), en orden. */
+  beats: number[];
+  /** Tiempos por compás (de 2 a 12). */
+  perBar: number;
+  /** Cuál de los primeros `perBar` tiempos es el «1». */
+  first: number;
 }
 
 /** Las partes de una pista: duran lo mismo que la original y sirven los mismos tiempos. */

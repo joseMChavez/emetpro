@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
-  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongIssue, type SongSection, type StemPart, type Stems } from "$lib/platform";
+  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongBeat, type SongIssue, type SongSection, type StemPart, type Stems } from "$lib/platform";
   import { saveStudioSong, songCredit } from "./library.svelte";
   import { onScreen } from "./live.svelte";
   import { player } from "./player.svelte";
@@ -13,6 +13,8 @@
   import ToneControl from "./ToneControl.svelte";
   import { ANALYSIS_RATE, detectKey } from "./key";
   import { detectChords, placeChords } from "./chords";
+  import { bpmOf, detectBeat, doubleTime, halfTime, shiftDownbeat, withPerBar } from "./tempo";
+  import { Click, beatAt } from "./click";
   import { chordText, hasChords, parseChordText } from "./chordpro";
   import { keyFromValue, keyLabel, keyValue } from "./keylabel";
   import TrackAssistant from "./TrackAssistant.svelte";
@@ -290,6 +292,45 @@
     keyState = "detected";
     changed();
   }
+
+  let beatState = $state<"idle" | "detecting" | "detected" | "failed">("idle");
+  const PER_BAR = [2, 3, 4, 6, 12];
+
+  async function detectTrackBeat() {
+    if (beatState === "detecting" || !(await ensureTrack())) return;
+    beatState = "detecting";
+    const path = player.path;
+    await new Promise((r) => setTimeout(r, 30));
+    const audio = await player.mono(ANALYSIS_RATE);
+    const found = audio && player.path === path ? detectBeat(audio.samples, audio.rate) : null;
+    if (!found) {
+      beatState = "failed";
+      return;
+    }
+    song.beat = found;
+    beatState = "detected";
+    changed();
+  }
+
+  function editBeat(next: SongBeat) {
+    song.beat = next;
+    changed();
+  }
+
+  /** El clic sobre la pista del editor, para comprobar el pulso de oído. Se apaga al cerrar. */
+  let clickOn = $state(false);
+  $effect(() => {
+    const ctx = clickOn && ownTrack ? player.audio() : null;
+    if (!ctx) return;
+    const click = new Click(ctx, ctx.destination, {
+      position: () => ({ ms: player.now(), playing: player.playing, rate: player.rate, epoch: player.epoch }),
+      beat: () => song.beat ?? null,
+    });
+    click.start();
+    return () => click.stop();
+  });
+  /** El tiempo que suena (para las luces del compás). */
+  let nowBeat = $derived(song.beat && ownTrack ? beatAt(song.beat, player.positionMs) : null);
 
   function setKey(value: string) {
     song.key = keyFromValue(value);
@@ -793,6 +834,47 @@
       {/if}
       {#if keyState === "failed"}<p class="small warn" role="status">{t("studio.key.failed")}</p>{/if}
       </section>
+      <section class="box">
+        <h3>{t("beat.title")}</h3>
+        <div class="kv">
+          <span class="label">{t("beat.tempo")}</span>
+          <div class="row">
+            {#if song.beat}
+              <span class="bpm">{t("beat.bpm", { n: Math.round(bpmOf(song.beat) ?? 0) })}</span>
+              <button type="button" class="btn ghost small-btn" title={t("beat.halfHint")} onclick={() => editBeat(halfTime(song.beat!))} disabled={liveBusy}>{t("beat.half")}</button>
+              <button type="button" class="btn ghost small-btn" title={t("beat.doubleHint")} onclick={() => editBeat(doubleTime(song.beat!))} disabled={liveBusy}>{t("beat.double")}</button>
+            {:else}
+              <span class="muted small">{t("beat.none")}</span>
+            {/if}
+            <button type="button" class="btn small-btn" onclick={detectTrackBeat} disabled={liveBusy || beatState === "detecting"}>
+              {beatState === "detecting" ? t("beat.detecting") : t("beat.detect")}
+            </button>
+          </div>
+          {#if song.beat}
+            <span class="label">{t("beat.perBar")}</span>
+            <div class="row">
+              <select class="field compact" value={song.beat.perBar} onchange={(e) => editBeat(withPerBar(song.beat!, +e.currentTarget.value))} disabled={liveBusy} aria-label={t("beat.perBar")}>
+                {#each PER_BAR as n (n)}<option value={n}>{t("beat.perBarValue", { n })}</option>{/each}
+              </select>
+              <span class="muted small">{t("beat.one")}</span>
+              <button type="button" class="btn ghost small-btn" title={t("beat.earlier")} aria-label={t("beat.earlier")} onclick={() => editBeat(shiftDownbeat(song.beat!, -1))} disabled={liveBusy}>←</button>
+              <button type="button" class="btn ghost small-btn" title={t("beat.later")} aria-label={t("beat.later")} onclick={() => editBeat(shiftDownbeat(song.beat!, 1))} disabled={liveBusy}>→</button>
+            </div>
+            <span class="label">{t("beat.listen")}</span>
+            <div class="row">
+              <button type="button" class="btn small-btn" onclick={togglePlay} disabled={liveBusy}>{player.playing && ownTrack ? t("beat.pause") : t("beat.play")}</button>
+              <button type="button" class="btn ghost small-btn" aria-pressed={clickOn} onclick={() => (clickOn = !clickOn)} disabled={liveBusy}>{t("beat.click")}</button>
+              <span class="beat-lights" aria-hidden="true">
+                {#each Array.from({ length: song.beat.perBar }, (_, i) => i + 1) as n (n)}
+                  <span class:one={n === 1} class:on={player.playing && nowBeat?.inBar === n}></span>
+                {/each}
+              </span>
+            </div>
+          {/if}
+        </div>
+        {#if beatState === "detected"}<p class="muted small" role="status">{t("beat.detected")}</p>{/if}
+        {#if beatState === "failed"}<p class="small warn" role="status">{t("beat.failed")}</p>{/if}
+      </section>
       {#if song.stems || song.instrumental}
       <section class="box">
       {#if voicelessMissing && song.instrumental}<p class="warn small" role="status">{t("separator.missingEditor")}</p>{/if}
@@ -1075,6 +1157,13 @@
   .box { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 12px var(--pad, 12px); min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
   .box > p, .box p.small { margin: 0; }
   /* Etiqueta a la izquierda, control a la derecha, todas alineadas. */
+  .bpm { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .beat-lights { display: inline-flex; gap: 6px; margin-left: 4px; }
+  .beat-lights > span { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--muted); }
+  .beat-lights > span.one { border-color: var(--accent); }
+  .beat-lights > span.on { background: var(--text); border-color: var(--text); }
+  .beat-lights > span.one.on { background: var(--accent); border-color: var(--accent); }
+  .btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; align-items: center; }
   .kv > p { margin: -4px 0 0; }
   .kv > .segmented { justify-self: start; }

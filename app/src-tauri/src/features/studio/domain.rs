@@ -177,6 +177,8 @@ const MAX_SINGERS: usize = 24;
 const MAX_CHORD_LINES: usize = 400;
 const MAX_CHORD_MARKS: usize = 32;
 const MAX_CHORD_CHARS: usize = 16;
+/// Tiempos de una pista: 4000 son más de 13 minutos a 300 por minuto.
+const MAX_BEATS: usize = 4000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +230,19 @@ pub struct MediaSong {
     /// Papeles de canto propios de la canción, además de los fijos (D-033).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voices: Vec<VoiceRole>,
+    /// El pulso de la pista (detectado y corregible): el clic y la cuenta del teléfono del músico (D-037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat: Option<SongBeat>,
+}
+
+/// Dónde cae cada tiempo de la pista (ms, en orden) y cuál de los primeros `per_bar` es el «1».
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongBeat {
+    pub beats: Vec<u32>,
+    pub per_bar: u8,
+    #[serde(default)]
+    pub first: u8,
 }
 
 /// Las partes de una pista (htdemucs): duran lo mismo que la original y sirven los mismos tiempos. El resto es lo que
@@ -493,6 +508,28 @@ impl MediaSong {
                 ok && !c.marks.is_empty()
             });
             section.chords.truncate(MAX_CHORD_LINES);
+        }
+    }
+
+    /// Deja el pulso en orden antes de guardar: tiempos que siempre avanzan y dentro de la pista, de 2 a 12 por
+    /// compás, y con un límite de cantidad. Con menos de dos tiempos no hay pulso.
+    pub fn tidy_beat(&mut self) {
+        let end = self.audio.as_ref().map_or(u32::MAX, |a| if a.duration_ms == 0 { u32::MAX } else { a.duration_ms });
+        if let Some(beat) = &mut self.beat {
+            let mut last = None;
+            beat.beats.retain(|&t| {
+                let ok = t <= end && last.is_none_or(|l| t > l);
+                if ok {
+                    last = Some(t);
+                }
+                ok
+            });
+            beat.beats.truncate(MAX_BEATS);
+            beat.per_bar = beat.per_bar.clamp(2, 12);
+            beat.first %= beat.per_bar;
+        }
+        if self.beat.as_ref().is_some_and(|b| b.beats.len() < 2) {
+            self.beat = None;
         }
     }
 
@@ -812,6 +849,7 @@ mod tests {
             stems: None,
             mix: None,
             voices: vec![],
+            beat: None,
         }
     }
 
@@ -945,6 +983,25 @@ mod tests {
         assert_eq!(back.key, Some(MusicalKey { tonic: 7, minor: false }));
         song.key = Some(MusicalKey { tonic: 12, minor: true });
         assert_eq!(codes(&song), vec![IssueCode::InvalidKey]);
+    }
+
+    #[test]
+    fn el_pulso_se_ordena_al_guardar() {
+        let mut song = sample();
+        assert!(!serde_json::to_string(&song).unwrap().contains("\"beat\""));
+        let duration = song.audio.as_ref().unwrap().duration_ms;
+        song.beat = Some(SongBeat { beats: vec![500, 1000, 900, 1000, 1500, duration + 1], per_bar: 40, first: 13 });
+        song.tidy_beat();
+        assert_eq!(song.beat, Some(SongBeat { beats: vec![500, 1000, 1500], per_bar: 12, first: 1 }));
+        let back: MediaSong = serde_json::from_str(&serde_json::to_string(&song).unwrap()).unwrap();
+        assert_eq!(back.beat, song.beat);
+        song.beat = Some(SongBeat { beats: (0..5000).map(|i| i * 10).collect(), per_bar: 4, first: 0 });
+        song.tidy_beat();
+        assert!(song.beat.as_ref().unwrap().beats.len() <= MAX_BEATS);
+        // Un solo tiempo no es un pulso.
+        song.beat = Some(SongBeat { beats: vec![700, 600], per_bar: 0, first: 0 });
+        song.tidy_beat();
+        assert_eq!(song.beat, None);
     }
 
     #[test]
