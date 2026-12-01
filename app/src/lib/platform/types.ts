@@ -222,6 +222,21 @@ export interface SongSlide {
   lines: string[];
 }
 
+/** Un acorde sobre una palabra (D-036). `word` cuenta las palabras de la línea; = su número de palabras, al final. */
+export interface ChordMark {
+  word: number;
+  /** En cifrado americano, como se escribió («F♯m7», «D/F♯»); otro texto («x2») se guarda tal cual. */
+  chord: string;
+}
+
+/** Acordes de una línea de letra (`line`, contando las líneas de toda la sección) o una línea solo de acordes
+ *  antes de la línea `before` (una intro, un interludio; `before` = número de líneas, al final). */
+export interface ChordLine {
+  line?: number;
+  before?: number;
+  marks: ChordMark[];
+}
+
 export interface SongSection {
   id: string;
   kind: SectionKind;
@@ -230,6 +245,8 @@ export interface SongSection {
   slides: SongSlide[];
   /** Fondo propio de la sección; null = el de la canción. */
   background?: string | null;
+  /** Acordes, para los músicos (D-036). La pantalla del templo no los muestra. */
+  chords?: ChordLine[];
 }
 
 export interface LineCue {

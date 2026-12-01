@@ -5,8 +5,10 @@
 // mismo texto) vuelve a poner esa sección en el orden; «x2» la pone dos veces.
 // Sin encabezados: cada bloque separado por una línea en blanco es una sección de una diapositiva; los bloques
 // idénticos son la misma sección (el coro), y los demás, estrofas.
+// Con acordes (ChordPro o los acordes encima de la letra, D-036), la letra queda limpia y los acordes van a la sección.
 // Puro, para probarlo con vitest.
-import type { OrderEntry, SectionKind, SongSection } from "$lib/platform/types";
+import type { ChordLine, OrderEntry, SectionKind, SongSection } from "$lib/platform/types";
+import { parseChordText } from "./chordpro";
 
 const KINDS: [SectionKind, RegExp][] = [
   ["preChorus", /^(pre[- ]?coro|pre[- ]?chorus|pre[- ]?ritornello|pre[- ]?estribillo)$/],
@@ -60,6 +62,12 @@ function blocks(lines: string[]): string[][] {
   return out;
 }
 
+/** Un bloque sin acordes: la letra limpia y sus acordes. */
+function clean(block: string[]): { lines: string[]; chords: ChordLine[] } {
+  const { plain, chords } = parseChordText(block.join("\n"));
+  return { lines: plain.split("\n").filter((l) => l.trim() !== ""), chords };
+}
+
 const key = (slides: string[][]) => slides.map((s) => s.join("\n")).join("\n\n").toLowerCase();
 
 export function parseLyrics(text: string, newId: () => string): { sections: SongSection[]; order: OrderEntry[] } {
@@ -67,8 +75,9 @@ export function parseLyrics(text: string, newId: () => string): { sections: Song
   const sections: SongSection[] = [];
   const order: OrderEntry[] = [];
   const byKey = new Map<string, SongSection>();
-  const addSection = (kind: SectionKind, slides: string[][]): SongSection => {
+  const addSection = (kind: SectionKind, slides: string[][], chords: ChordLine[] = []): SongSection => {
     const section: SongSection = { id: newId(), kind, label: "", slides: slides.map((l) => ({ id: newId(), lines: l })) };
+    if (chords.length) section.chords = chords;
     sections.push(section);
     return section;
   };
@@ -80,10 +89,15 @@ export function parseLyrics(text: string, newId: () => string): { sections: Song
   if (!hasHeaders) {
     const all = blocks(lines);
     const count = new Map<string, number>();
-    for (const b of all) count.set(key([b]), (count.get(key([b])) ?? 0) + 1);
-    for (const b of all) {
+    for (const raw of all) {
+      const b = clean(raw).lines;
+      count.set(key([b]), (count.get(key([b])) ?? 0) + 1);
+    }
+    for (const raw of all) {
+      const { lines: b, chords } = clean(raw);
+      if (b.length === 0) continue;
       const k = key([b]);
-      const section = byKey.get(k) ?? addSection((count.get(k) ?? 0) > 1 ? "chorus" : "verse", [b]);
+      const section = byKey.get(k) ?? addSection((count.get(k) ?? 0) > 1 ? "chorus" : "verse", [b], chords);
       byKey.set(k, section);
       place(section);
     }
@@ -96,7 +110,9 @@ export function parseLyrics(text: string, newId: () => string): { sections: Song
   /** Por tipo y número escrito: «Coro» repetido más abajo es el mismo coro. */
   const byName = new Map<string, SongSection>();
   const flush = () => {
-    const slides = blocks(body);
+    // Las líneas de asteriscos separan diapositivas como una línea en blanco.
+    const { plain, chords } = parseChordText(body.map((l) => (SLIDE_BREAK.test(l) ? "" : l)).join("\n"));
+    const slides = blocks(plain.split("\n"));
     body = [];
     if (!header && slides.length === 0) return;
     const h = header ?? { kind: "verse" as SectionKind, number: 0, times: 1 };
@@ -105,7 +121,7 @@ export function parseLyrics(text: string, newId: () => string): { sections: Song
     if (known && (slides.length === 0 || key(slides) === key(known.slides.map((s) => s.lines)))) return place(known, h.times);
     // Un encabezado sin texto la primera vez (una intro instrumental) es una sección sin diapositivas.
     const same = byKey.get(`${h.kind}|${key(slides)}`);
-    const section = same && slides.length > 0 ? same : addSection(h.kind, slides);
+    const section = same && slides.length > 0 ? same : addSection(h.kind, slides, chords);
     if (slides.length > 0) byKey.set(`${h.kind}|${key(slides)}`, section);
     if (!known) byName.set(name, section);
     place(section, h.times);

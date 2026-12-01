@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
-  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongIssue, type StemPart, type Stems } from "$lib/platform";
+  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongIssue, type SongSection, type StemPart, type Stems } from "$lib/platform";
   import { saveStudioSong, songCredit } from "./library.svelte";
   import { onScreen } from "./live.svelte";
   import { player } from "./player.svelte";
@@ -12,6 +12,8 @@
   import Waveform, { type Mark } from "./Waveform.svelte";
   import ToneControl from "./ToneControl.svelte";
   import { ANALYSIS_RATE, detectKey } from "./key";
+  import { detectChords, placeChords } from "./chords";
+  import { chordText, hasChords, parseChordText } from "./chordpro";
   import { keyFromValue, keyLabel, keyValue } from "./keylabel";
   import TrackAssistant from "./TrackAssistant.svelte";
   import VoiceRemover from "./VoiceRemover.svelte";
@@ -221,6 +223,52 @@
 
   // Tonalidad de la pista: la propone la app al escucharla; quien prepara la corrige si no es.
   let keyState = $state<"idle" | "detecting" | "detected" | "failed">("idle");
+  /** El texto de las secciones con acordes (ChordPro) o solo la letra (D-036). */
+  let chordMode = $state(untrack(() => hasChords(initial.sections)));
+  let chordState = $state<"idle" | "detecting" | "done" | "noTiming" | "failed">("idle");
+  /** Detectar otra vez reemplaza los acordes escritos: pide un segundo clic. */
+  let confirmChords = $state(false);
+  let canDetectChords = $derived(song.mode === "track" && !!song.audio && song.order.some((e) => e.timing));
+
+  function setChordMode(on: boolean) {
+    chordMode = on;
+    drafts = {};
+  }
+
+  function textOf(section: SongSection): string {
+    return drafts[section.id] ?? (chordMode ? chordText(section) : sectionText(section));
+  }
+
+  /** Detecta los acordes de la pista y los pone sobre la letra, en la palabra que suena en cada cambio. */
+  async function detectSongChords() {
+    if (chordState === "detecting" || !song.audio) return;
+    if (!song.order.some((e) => e.timing)) {
+      chordState = "noTiming";
+      return;
+    }
+    if (hasChords(song.sections) && !confirmChords) {
+      confirmChords = true;
+      setTimeout(() => (confirmChords = false), 4000);
+      return;
+    }
+    confirmChords = false;
+    if (!(await ensureTrack())) return;
+    chordState = "detecting";
+    const path = player.path;
+    await new Promise((r) => setTimeout(r, 30));
+    const audio = await player.mono(ANALYSIS_RATE);
+    if (!audio || player.path !== path) {
+      chordState = "failed";
+      return;
+    }
+    const segments = detectChords(audio.samples, audio.rate, song.key ?? null);
+    const placed = placeChords(snapshot(), segments, song.audio.durationMs);
+    song.sections = snapshot().sections.map((section) => ({ ...section, chords: placed.get(section.id) ?? [] }));
+    chordMode = true;
+    drafts = {};
+    chordState = "done";
+    changed();
+  }
   /** La segunda candidata, a un clic: si falla, casi siempre es esta (la relativa o la dominante). */
   let keyAlternative = $state<MusicalKey | null>(null);
   const KEY_OPTIONS = Array.from({ length: 12 }, (_, tonic) => tonic);
@@ -408,7 +456,12 @@
   function setText(id: string, text: string) {
     drafts[id] = text;
     const i = song.sections.findIndex((s) => s.id === id);
-    if (i >= 0) song.sections[i] = withText(snapshot().sections[i], text, newId);
+    if (i < 0) return;
+    if (chordMode) {
+      // Con acordes: la letra limpia a las diapositivas y los acordes aparte.
+      const { plain, chords } = parseChordText(text);
+      song.sections[i] = { ...withText(snapshot().sections[i], plain, newId), chords };
+    } else song.sections[i] = withText(snapshot().sections[i], text, newId);
     changed();
   }
 
@@ -802,8 +855,25 @@
   <section class="box">
     <div class="row">
       <h3>{t("studio.sections")}</h3>
+      <div class="segmented" role="group" aria-label={t("chords.view")}>
+        <button type="button" aria-pressed={!chordMode} onclick={() => setChordMode(false)}>{t("chords.lyricsOnly")}</button>
+        <button type="button" aria-pressed={chordMode} onclick={() => setChordMode(true)}>{t("chords.withChords")}</button>
+      </div>
       <button type="button" class="btn ghost small-btn" onclick={() => (pasteOpen = !pasteOpen)}>{t("studio.pasteLyrics")}</button>
     </div>
+    {#if chordMode}
+      <div class="row chord-bar">
+        <p class="muted small grow">{t("chords.hint")}</p>
+        {#if song.mode === "track" && song.audio}
+          <button type="button" class="btn small-btn" class:danger={confirmChords} onclick={detectSongChords} disabled={liveBusy || chordState === "detecting" || !canDetectChords} title={canDetectChords ? t("chords.detectHint") : t("chords.noTiming")}>
+            {chordState === "detecting" ? t("chords.detecting") : confirmChords ? t("chords.detectReplace") : t("chords.detect")}
+          </button>
+        {/if}
+      </div>
+      {#if chordState === "done"}<p class="notice small" role="status">{t("chords.detected")}</p>{/if}
+      {#if chordState === "noTiming"}<p class="warn small" role="status">{t("chords.noTiming")}</p>{/if}
+      {#if chordState === "failed"}<p class="warn small" role="status">{t("chords.failed")}</p>{/if}
+    {/if}
     {#if pasteOpen}
       <div class="paste">
         <textarea class="field" rows="10" bind:value={pasteText} placeholder={t("studio.pastePlaceholder")}></textarea>
@@ -830,7 +900,7 @@
         {#if section.background || bgOpen.includes(section.id)}
           <BackgroundField compact value={section.background} inherit={t("studio.bg.inheritSong")} onchange={(path) => ((section.background = path), changed())} {onerror} />
         {/if}
-        <textarea class="field" rows={Math.min(10, Math.max(2, (drafts[section.id] ?? sectionText(section)).split("\n").length + 1))} value={drafts[section.id] ?? sectionText(section)} oninput={(e) => setText(section.id, e.currentTarget.value)} placeholder={t("studio.sectionPlaceholder")} aria-label={sectionName(song, section)}></textarea>
+        <textarea class="field" class:chords={chordMode} rows={Math.min(14, Math.max(2, textOf(section).split("\n").length + 1))} value={textOf(section)} oninput={(e) => setText(section.id, e.currentTarget.value)} placeholder={t("studio.sectionPlaceholder")} aria-label={sectionName(song, section)}></textarea>
       </div>
     {/each}
     <div class="row">
@@ -1036,6 +1106,9 @@
   .mix-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   textarea { resize: vertical; font-size: 15px; line-height: 1.45; }
   .paste { display: flex; flex-direction: column; gap: 6px; }
+  /* Con acordes, letra monoespaciada: los cifrados pegados con los acordes encima quedan en su columna. */
+  textarea.chords { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 14px; }
+  .chord-bar { flex-wrap: nowrap; }
   .section-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
   .order li:not(.chip) { display: flex; }
   .icon-btn { min-width: 36px; min-height: 36px; font: inherit; color: var(--muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }

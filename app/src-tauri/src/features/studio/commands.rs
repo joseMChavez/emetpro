@@ -110,6 +110,7 @@ pub fn studio_validate(song: MediaSong) -> Vec<Issue> {
 #[tauri::command]
 pub fn studio_save(state: State<'_, Db>, mut song: MediaSong) -> Result<SaveOutcome, CommandError> {
     song.tidy_voices();
+    song.tidy_chords();
     let issues = song.validate();
     if MediaSong::has_errors(&issues) {
         return Ok(SaveOutcome { saved: false, issues });
