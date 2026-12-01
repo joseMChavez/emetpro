@@ -230,6 +230,7 @@ const es = {
   "stream.cameras.findHint": "Crea en OBS una fuente por cada cámara conectada que todavía no tenga una, para verlas todas a la vez.",
   "stream.cameras.noImage": "Sin imagen",
   "stream.cameras.chosen": "ELEGIDA",
+  "stream.cameras.inProgram": "EN PROGRAMA",
   "stream.cameras.added": "Se añadieron {n} cámaras a OBS.",
   "stream.cameras.noneNew": "No hay cámaras nuevas: todas tienen ya su fuente en OBS.",
   "stream.cameras.loading": "Buscando las cámaras de OBS…",

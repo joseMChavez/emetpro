@@ -231,6 +231,7 @@ const it: Record<MessageKey, string> = {
   "stream.cameras.findHint": "Crea in OBS una sorgente per ogni telecamera collegata che non ne ha ancora una, per vederle tutte insieme.",
   "stream.cameras.noImage": "Nessuna immagine",
   "stream.cameras.chosen": "SCELTA",
+  "stream.cameras.inProgram": "IN PROGRAMMA",
   "stream.cameras.added": "Aggiunte {n} telecamere a OBS.",
   "stream.cameras.noneNew": "Nessuna telecamera nuova: hanno già tutte una sorgente in OBS.",
   "stream.cameras.loading": "Ricerca delle telecamere di OBS…",

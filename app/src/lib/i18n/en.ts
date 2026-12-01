@@ -231,6 +231,7 @@ const en: Record<MessageKey, string> = {
   "stream.cameras.findHint": "Creates an OBS source for each connected camera that doesn't have one yet, so you can see them all at once.",
   "stream.cameras.noImage": "No image",
   "stream.cameras.chosen": "CHOSEN",
+  "stream.cameras.inProgram": "IN PROGRAM",
   "stream.cameras.added": "{n} cameras added to OBS.",
   "stream.cameras.noneNew": "No new cameras: they all have an OBS source already.",
   "stream.cameras.loading": "Looking for OBS cameras…",

@@ -783,6 +783,13 @@ mod tests {
                 let shot = preview(&client).await.unwrap().unwrap();
                 println!("programa (Pantalla): {} bytes", shot.len());
                 std::fs::write(std::env::var("EMETPRO_OBS_SHOT").unwrap_or("/dev/null".into()), shot).unwrap();
+                // Elegir una cámara desde «Pantalla» vuelve a «Cámara».
+                set_camera(&client, &last).await.unwrap();
+                assert_eq!(client.scenes().current_program_scene().await.unwrap().id.name, SCENE_CAMERA);
+            }
+            // Para seguir probando a mano desde otra escena (EMETPRO_OBS_SCENE="EmetPro · Pantalla").
+            if let Ok(scene) = std::env::var("EMETPRO_OBS_SCENE") {
+                set_scene(&client, &scene).await.unwrap();
             }
         });
     }

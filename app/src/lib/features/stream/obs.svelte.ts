@@ -14,9 +14,10 @@ export const SCENES = {
   screen: "EmetPro · Pantalla",
 } as const;
 
-/** Columnas de la cuadrícula de cámaras: 1, 2 y 3 en fila; 4 en 2×2; 5–6 en 3×2; 7–9 en 3×3; más, de 4 en 4. */
+/** Columnas de la cuadrícula de cámaras: 2 y 3 en fila; 4 en 2×2; 5–6 en 3×2; 7–9 en 3×3; más, de 4 en 4.
+ *  Una sola, a media anchura: a todo el ancho no cabía nada más sin desplazarse. */
 export function cameraColumns(count: number): number {
-  if (count <= 3) return Math.max(1, count);
+  if (count <= 3) return Math.max(2, count);
   if (count === 4) return 2;
   if (count <= 9) return 3;
   return 4;

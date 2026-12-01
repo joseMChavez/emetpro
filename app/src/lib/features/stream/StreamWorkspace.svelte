@@ -118,7 +118,8 @@
   // 1–9 ponen esa cámara, mientras se ve esta vista y no se está escribiendo.
   function onKeydown(e: KeyboardEvent) {
     if (!active || !obs.connected || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-    const target = e.target as HTMLElement | null;
+    // Sin nada enfocado, la tecla llega a la ventana o al documento, que no son elementos.
+    const target = e.target instanceof Element ? e.target : null;
     if (target?.closest("input, textarea, select, [contenteditable]")) return;
     const n = Number(e.key);
     if (!Number.isInteger(n) || n < 1 || n > 9 || n > cameras.length) return;
@@ -300,18 +301,18 @@
         <section class="card">
           <div class="card-head">
             <h2>{t("stream.cameras")}</h2>
-            {#if cameras.length > 0}<span class="muted small">{t("stream.cameras.hint", { n: Math.min(9, cameras.length) })}</span>{/if}
+            {#if cameras.length > 1}<span class="muted small">{t("stream.cameras.hint", { n: Math.min(9, cameras.length) })}</span>{/if}
             <button class="btn small-btn" onclick={findCameras} disabled={busy || !status.hasCamera} title={t("stream.cameras.findHint")}>{t("stream.cameras.find")}</button>
           </div>
           <div class="card-body stack">
             {#if cameras.length > 0}
               <div class="cams" style:--cols={columns}>
                 {#each cameras as cam, i (cam.input)}
-                  <button class="cam" class:on={cam.onAir} class:live={cam.onAir && cameraLive} onclick={() => chooseCamera(cam)} disabled={busy} aria-pressed={cam.onAir} title={cam.input}>
+                  <button class="cam" class:on={cam.onAir} class:live={cam.onAir && cameraLive && streaming} onclick={() => chooseCamera(cam)} disabled={busy} aria-pressed={cam.onAir} title={cam.input}>
                     <span class="cam-img">
                       {#if shots[cam.input]}<img src={shots[cam.input]} alt="" />{:else}<span class="muted small">{t("stream.cameras.noImage")}</span>{/if}
                       {#if i < 9}<span class="num">{i + 1}</span>{/if}
-                      {#if cam.onAir}<span class="tag">{cameraLive ? t("stream.onAir") : t("stream.cameras.chosen")}</span>{/if}
+                      {#if cam.onAir}<span class="tag">{!cameraLive ? t("stream.cameras.chosen") : streaming ? t("stream.onAir") : t("stream.cameras.inProgram")}</span>{/if}
                     </span>
                     <span class="cam-name">{cameraName(cam.input)}</span>
                   </button>
