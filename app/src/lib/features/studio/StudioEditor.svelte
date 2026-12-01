@@ -46,6 +46,8 @@
   );
   let issues = $state<SongIssue[] | null>(null);
   let saving = $state(false);
+  /** Secciones con el fondo propio a la vista (sin fondo, se esconde). */
+  let bgOpen = $state<string[]>([]);
   let pasteOpen = $state(untrack(() => initial.sections.length === 0));
   let pasteText = $state("");
   /** Lo que dejó «Preparar con la pista», para avisarlo (y qué revisar). */
@@ -627,73 +629,33 @@
     </label>
   </div>
 
-  <fieldset class="block area-track">
-    <legend class="label">{t("studio.mode")}</legend>
-    <div class="segmented" role="group">
-      <button type="button" aria-pressed={song.mode === "track"} onclick={() => ((song.mode = "track"), changed())}>{t("studio.mode.track")}</button>
-      <button type="button" aria-pressed={song.mode === "live"} onclick={() => ((song.mode = "live"), (syncOpen = false), changed())}>{t("studio.mode.live")}</button>
-    </div>
-    <p class="muted small">{t(song.mode === "track" ? "studio.mode.trackHint" : "studio.mode.liveHint")}</p>
-    <div class="row">
-      <span class="label">{t("studio.track")}</span>
-      {#if song.audio}
-        <span class="name" title={song.audio.name}>{song.audio.name}</span>
-        <span class="muted small">{formatTime(song.audio.durationMs)}</span>
-      {:else}
-        <span class="muted small">{t("studio.noTrack")}</span>
-      {/if}
-      <button type="button" class="btn" onclick={pickAudio} disabled={liveBusy || picking}>{t(song.audio ? "studio.changeTrack" : "studio.pickTrack")}</button>
-      {#if song.audio && song.mode === "live"}<span class="muted small">{t("studio.trackKept")}</span>{/if}
-    </div>
-    {#if song.audio}
-      <div class="row">
-        <label class="field-row">
-          <span class="label">{t("studio.key")}</span>
-          <select class="field key-select" value={keyValue(song.key)} onchange={(e) => setKey(e.currentTarget.value)} disabled={liveBusy || keyState === "detecting"}>
-            <option value="">{t("studio.key.unknown")}</option>
-            <optgroup label={t("studio.key.majors")}>
-              {#each KEY_OPTIONS as tonic (tonic)}<option value={keyValue({ tonic, minor: false })}>{keyLabel({ tonic, minor: false })}</option>{/each}
-            </optgroup>
-            <optgroup label={t("studio.key.minors")}>
-              {#each KEY_OPTIONS as tonic (tonic)}<option value={keyValue({ tonic, minor: true })}>{keyLabel({ tonic, minor: true })}</option>{/each}
-            </optgroup>
-          </select>
-        </label>
-        <button type="button" class="btn" onclick={detectTrackKey} disabled={liveBusy || keyState === "detecting"}>
-          {keyState === "detecting" ? t("studio.key.detecting") : t("studio.key.detect")}
-        </button>
+  <!-- Izquierda: lo de la pista, en tarjetas con la etiqueta a la izquierda y el control a la derecha. -->
+  <div class="col area-track">
+  <section class="box">
+    <h3>{t("studio.track")}</h3>
+    <div class="kv">
+      <span class="label">{t("studio.mode")}</span>
+      <div class="segmented" role="group" aria-label={t("studio.mode")}>
+        <button type="button" aria-pressed={song.mode === "track"} onclick={() => ((song.mode = "track"), changed())}>{t("studio.mode.track")}</button>
+        <button type="button" aria-pressed={song.mode === "live"} onclick={() => ((song.mode = "live"), (syncOpen = false), changed())}>{t("studio.mode.live")}</button>
       </div>
-      {#if keyState === "detected"}
-        <p class="muted small key-note" role="status">
-          {t("studio.key.detected")}
-          {#if keyAlternative}
-            <button type="button" class="btn ghost small-btn" onclick={() => setKey(keyValue(keyAlternative))}>{t("studio.key.orMaybe", { key: keyLabel(keyAlternative) })}</button>
-          {/if}
-        </p>
-      {/if}
-      {#if keyState === "failed"}<p class="small warn" role="status">{t("studio.key.failed")}</p>{/if}
-      <ToneControl value={song.transpose ?? 0} songKey={song.key} onchange={setTone} disabled={liveBusy} />
-      <p class="muted small">{t("studio.tone.hint")}</p>
-      {#if voicelessMissing && song.instrumental}<p class="warn small" role="status">{t("separator.missingEditor")}</p>{/if}
-      {#if mixMissing && song.stems}<p class="warn small" role="status">{t("mix.missingEditor")}</p>{/if}
-      {#if song.stems}
-        <div class="mix-box">
-          <span class="label">{t("mix.title")}</span>
-          {#if song.stems.voiceOffDb >= ALMOST_ONLY_VOICE_DB}
-            <!-- Sin la voz casi no queda música: suele ser una pista que ya era solo voz (o una parte ya separada). -->
-            <p class="warn small" role="status">{t("mix.onlyVoice")}</p>
-          {/if}
-          <Mixer mix={song.mix ?? null} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
-          <p class="muted small">{t("mix.hint")}</p>
-          <div class="mix-actions">
-            <button type="button" class="btn ghost small-btn" onclick={exportStems} disabled={liveBusy || mixMissing}>{t("mix.export")}</button>
-            <button type="button" class="btn ghost small-btn" onclick={dropStems} disabled={liveBusy}>{t("mix.remove")}</button>
-            {#if exported !== null}<span class="muted small" role="status">{t("mix.exported", { n: exported })}</span>{/if}
-          </div>
-        </div>
-      {:else if song.instrumental}
-        <VoiceRemover voiceless={!!song.voiceless} disabled={liveBusy} onvoice={setVoiceless} onremove={dropInstrumental} />
-      {/if}
+      <span></span>
+      <p class="muted small">{t(song.mode === "track" ? "studio.mode.trackHint" : "studio.mode.liveHint")}</p>
+      <span class="label">{t("studio.trackFile")}</span>
+      <div class="row">
+        {#if song.audio}
+          <span class="name" title={song.audio.name}>{song.audio.name}</span>
+          <span class="muted small">{formatTime(song.audio.durationMs)}</span>
+        {:else}
+          <span class="muted small">{t("studio.noTrack")}</span>
+        {/if}
+        <button type="button" class="btn small-btn" onclick={pickAudio} disabled={liveBusy || picking}>{t(song.audio ? "studio.changeTrack" : "studio.pickTrack")}</button>
+      </div>
+      {#if song.audio && song.mode === "live"}<span></span><p class="muted small">{t("studio.trackKept")}</p>{/if}
+    </div>
+    {#if picking}<p class="muted small" role="status">{t("studio.preparingTrack")}</p>{/if}
+    {#if liveBusy}<p class="muted small">{t("studio.liveBusy")}</p>{/if}
+    {#if song.audio}
       <TrackAssistant audio={song.audio} title={song.title} {hasLyrics} hasStems={!!song.stems} disabled={liveBusy} prepare={pauseForPrepare} onprepared={usePrepared} />
       {#if prepared}
         <div class="prepared" role="status">
@@ -709,20 +671,99 @@
         </div>
       {/if}
     {/if}
-    {#if picking}<p class="muted small" role="status">{t("studio.preparingTrack")}</p>{/if}
-    {#if liveBusy}<p class="muted small">{t("studio.liveBusy")}</p>{/if}
-    <div class="row">
-      <label class="field-row grow">
-        <span class="label">{t("studio.reference")}</span>
-        <input class="field" type="url" bind:value={song.reference} oninput={() => (issues = null)} placeholder="https://www.youtube.com/watch?v=…" />
-      </label>
-      <button type="button" class="btn reference-open" onclick={openReference} disabled={!/^https?:\/\/\S{4,}$/i.test(song.reference.trim())}>{t("studio.openReference")}</button>
-    </div>
-    <p class="muted small">{t("studio.referenceHint")}</p>
-    <BackgroundField value={song.background} inherit={t("studio.bg.inheritGeneral")} onchange={(path) => ((song.background = path), changed())} {onerror} />
-  </fieldset>
+  </section>
+    {#if song.audio}
+      <section class="box">
+        <h3>{t("studio.keyAndTone")}</h3>
+        <div class="kv">
+          <span class="label">{t("studio.key")}</span>
+          <div class="row">
+          <select class="field compact key-select" value={keyValue(song.key)} onchange={(e) => setKey(e.currentTarget.value)} disabled={liveBusy || keyState === "detecting"} aria-label={t("studio.key")}>
+            <option value="">{t("studio.key.unknown")}</option>
+            <optgroup label={t("studio.key.majors")}>
+              {#each KEY_OPTIONS as tonic (tonic)}<option value={keyValue({ tonic, minor: false })}>{keyLabel({ tonic, minor: false })}</option>{/each}
+            </optgroup>
+            <optgroup label={t("studio.key.minors")}>
+              {#each KEY_OPTIONS as tonic (tonic)}<option value={keyValue({ tonic, minor: true })}>{keyLabel({ tonic, minor: true })}</option>{/each}
+            </optgroup>
+          </select>
+          <button type="button" class="btn small-btn" onclick={detectTrackKey} disabled={liveBusy || keyState === "detecting"}>
+            {keyState === "detecting" ? t("studio.key.detecting") : t("studio.key.detect")}
+          </button>
+          </div>
+          <span class="label" title={t("studio.tone.hint")}>{t("studio.tone")}</span>
+          <ToneControl bare value={song.transpose ?? 0} songKey={song.key} onchange={setTone} disabled={liveBusy} />
+        </div>
+      {#if keyState === "detected"}
+        <p class="muted small key-note" role="status">
+          {t("studio.key.detected")}
+          {#if keyAlternative}
+            <button type="button" class="btn ghost small-btn" onclick={() => setKey(keyValue(keyAlternative))}>{t("studio.key.orMaybe", { key: keyLabel(keyAlternative) })}</button>
+          {/if}
+        </p>
+      {/if}
+      {#if keyState === "failed"}<p class="small warn" role="status">{t("studio.key.failed")}</p>{/if}
+      </section>
+      {#if song.stems || song.instrumental}
+      <section class="box">
+      {#if voicelessMissing && song.instrumental}<p class="warn small" role="status">{t("separator.missingEditor")}</p>{/if}
+      {#if mixMissing && song.stems}<p class="warn small" role="status">{t("mix.missingEditor")}</p>{/if}
+      {#if song.stems}
+          <h3>{t("mix.title")}</h3>
+          {#if song.stems.voiceOffDb >= ALMOST_ONLY_VOICE_DB}
+            <!-- Sin la voz casi no queda música: suele ser una pista que ya era solo voz (o una parte ya separada). -->
+            <p class="warn small" role="status">{t("mix.onlyVoice")}</p>
+          {/if}
+          <Mixer mix={song.mix ?? null} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
+          <p class="muted small">{t("mix.hint")}</p>
+          <div class="mix-actions">
+            <button type="button" class="btn ghost small-btn" onclick={exportStems} disabled={liveBusy || mixMissing}>{t("mix.export")}</button>
+            <button type="button" class="btn ghost small-btn" onclick={dropStems} disabled={liveBusy}>{t("mix.remove")}</button>
+            {#if exported !== null}<span class="muted small" role="status">{t("mix.exported", { n: exported })}</span>{/if}
+          </div>
+      {:else if song.instrumental}
+        <VoiceRemover voiceless={!!song.voiceless} disabled={liveBusy} onvoice={setVoiceless} onremove={dropInstrumental} />
+      {/if}
+      </section>
+      {/if}
+    {/if}
+    <section class="box">
+      <h3>{t("studio.referenceAndBg")}</h3>
+      <div class="row">
+        <input class="field compact grow" type="url" bind:value={song.reference} oninput={() => (issues = null)} placeholder="https://www.youtube.com/watch?v=…" aria-label={t("studio.reference")} title={t("studio.referenceHint")} />
+        <button type="button" class="btn small-btn" onclick={openReference} disabled={!/^https?:\/\/\S{4,}$/i.test(song.reference.trim())}>{t("studio.openReference")}</button>
+      </div>
+      <BackgroundField compact value={song.background} inherit={t("studio.bg.inheritGeneral")} onchange={(path) => ((song.background = path), changed())} {onerror} />
+    </section>
+  </div>
 
-  <section class="block area-text">
+  <!-- Derecha: el orden (corto) arriba y la letra debajo. -->
+  <div class="col area-text">
+  <section class="box">
+    <h3>{t("studio.order")}</h3>
+    <p class="muted small">{t("studio.orderHint")}</p>
+    <ol class="order">
+      {#each song.order as entry, i (entry.id)}
+        {@const section = sectionOf(song, entry.section)}
+        <li class="chip">
+          <span class="chip-name">{section ? sectionName(song, section) : "?"}</span>
+          <button type="button" class="mini" onclick={() => moveEntry(i, -1)} disabled={i === 0} aria-label={t("studio.moveEarlier")}>◀</button>
+          <button type="button" class="mini" onclick={() => moveEntry(i, 1)} disabled={i === song.order.length - 1} aria-label={t("studio.moveLater")}>▶</button>
+          <button type="button" class="mini" onclick={() => removeEntry(i)} aria-label={t("studio.removeFromOrder")}>✕</button>
+        </li>
+      {/each}
+      {#if song.sections.length > 0}
+        <li>
+          <select class="field compact" value="" aria-label={t("studio.addToOrder")} onchange={(e) => { addEntry(e.currentTarget.value); e.currentTarget.value = ""; }}>
+            <option value="" disabled>{t("studio.addToOrder")}</option>
+            {#each song.sections as section (section.id)}<option value={section.id}>{sectionName(song, section)}</option>{/each}
+          </select>
+        </li>
+      {/if}
+    </ol>
+  </section>
+
+  <section class="box">
     <div class="row">
       <h3>{t("studio.sections")}</h3>
       <button type="button" class="btn ghost small-btn" onclick={() => (pasteOpen = !pasteOpen)}>{t("studio.pasteLyrics")}</button>
@@ -746,9 +787,13 @@
           </select>
           <input class="field compact grow" bind:value={section.label} oninput={changed} placeholder={sectionName(song, { ...section, label: "" })} aria-label={t("studio.sectionLabel")} />
           <span class="muted small">{section.slides.length === 0 ? t("studio.instrumental") : tCount("text.count", section.slides.length)}</span>
+          <!-- El fondo propio de la sección casi nunca se usa: escondido hasta que se pide o ya hay uno. -->
+          <button type="button" class="link-btn" class:on={!!section.background} aria-expanded={!!section.background || bgOpen.includes(section.id)} onclick={() => (bgOpen = bgOpen.includes(section.id) ? bgOpen.filter((x) => x !== section.id) : [...bgOpen, section.id])}>{t("studio.bg.label")}</button>
           <button type="button" class="icon-btn" onclick={() => removeSection(section.id)} aria-label={t("studio.removeSection")} title={t("studio.removeSection")}>✕</button>
         </div>
-        <BackgroundField compact value={section.background} inherit={t("studio.bg.inheritSong")} onchange={(path) => ((section.background = path), changed())} {onerror} />
+        {#if section.background || bgOpen.includes(section.id)}
+          <BackgroundField compact value={section.background} inherit={t("studio.bg.inheritSong")} onchange={(path) => ((section.background = path), changed())} {onerror} />
+        {/if}
         <textarea class="field" rows={Math.min(10, Math.max(2, (drafts[section.id] ?? sectionText(section)).split("\n").length + 1))} value={drafts[section.id] ?? sectionText(section)} oninput={(e) => setText(section.id, e.currentTarget.value)} placeholder={t("studio.sectionPlaceholder")} aria-label={sectionName(song, section)}></textarea>
       </div>
     {/each}
@@ -759,31 +804,10 @@
       </select>
     </div>
   </section>
-
-  <section class="block area-order">
-    <h3>{t("studio.order")}</h3>
-    <p class="muted small">{t("studio.orderHint")}</p>
-    <ol class="order">
-      {#each song.order as entry, i (entry.id)}
-        {@const section = sectionOf(song, entry.section)}
-        <li class="chip">
-          <span class="chip-name">{section ? sectionName(song, section) : "?"}</span>
-          <button type="button" class="mini" onclick={() => moveEntry(i, -1)} disabled={i === 0} aria-label={t("studio.moveEarlier")}>◀</button>
-          <button type="button" class="mini" onclick={() => moveEntry(i, 1)} disabled={i === song.order.length - 1} aria-label={t("studio.moveLater")}>▶</button>
-          <button type="button" class="mini" onclick={() => removeEntry(i)} aria-label={t("studio.removeFromOrder")}>✕</button>
-        </li>
-      {/each}
-    </ol>
-    {#if song.sections.length > 0}
-      <select class="field compact" value="" aria-label={t("studio.addToOrder")} onchange={(e) => { addEntry(e.currentTarget.value); e.currentTarget.value = ""; }}>
-        <option value="" disabled>{t("studio.addToOrder")}</option>
-        {#each song.sections as section (section.id)}<option value={section.id}>{sectionName(song, section)}</option>{/each}
-      </select>
-    {/if}
-  </section>
+  </div>
 
   {#if song.mode === "track" && song.audio}
-    <section class="block area-sync" bind:this={syncBlock}>
+    <section class="box area-sync" bind:this={syncBlock}>
       <div class="row">
         <h3>{t("studio.sync")}</h3>
         <button type="button" class="btn ghost small-btn" onclick={toggleSync} aria-expanded={syncOpen}>{t(syncOpen ? "studio.syncClose" : "studio.syncOpen")}</button>
@@ -845,7 +869,7 @@
     </section>
   {/if}
 
-  <details class="block area-rights">
+  <details class="box area-rights">
     <summary class="label">{t("studio.rights")}</summary>
     <p class="muted small">{t("studio.rightsHint")}</p>
     <div class="pair">
@@ -897,23 +921,36 @@
   @container studio (min-width: 900px) {
     .editor {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-      grid-template-areas: "head head" "track text" "track order" "sync sync" "rights rights" "issues issues" "actions actions";
-      grid-template-rows: auto auto 1fr;
-      gap: 14px 24px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+      grid-template-areas: "head head" "track text" "sync sync" "rights rights" "issues issues" "actions actions";
+      gap: 14px 18px;
       align-items: start;
     }
     .area-head { grid-area: head; }
     .area-track { grid-area: track; }
     .area-text { grid-area: text; }
-    .area-order { grid-area: order; }
     .area-sync { grid-area: sync; }
     .area-rights { grid-area: rights; }
     .area-issues { grid-area: issues; }
     .area-actions { grid-area: actions; }
   }
+  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  /* Cada grupo en su tarjeta, con el título arriba: se ve qué va con qué. */
+  .box { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 12px var(--pad, 12px); min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .box > p, .box p.small { margin: 0; }
+  /* Etiqueta a la izquierda, control a la derecha, todas alineadas. */
+  .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; align-items: center; }
+  .kv > p { margin: -4px 0 0; }
+  .kv > .segmented { justify-self: start; }
+  /* El contenido cerrado de <details> ocupa hueco en un flex: aquí va en bloque. */
+  details.box { display: block; }
+  details.box > :global(* + *) { margin-top: 10px; }
+  details.box > summary { font-size: 14px; font-weight: 700; color: var(--text); }
+  .link-btn { flex: none; min-height: 32px; padding: 0 8px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  .link-btn:hover { color: var(--text); background: var(--surface); }
+  .link-btn.on { color: var(--accent); font-weight: 650; }
   .block { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
-  h3 { margin: 0; font-size: 14px; flex: 1; }
+  h3 { margin: 0; font-size: 14px; font-weight: 700; flex: 1; }
   .label { font-size: 13px; font-weight: 600; color: var(--muted); }
   .field-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -924,19 +961,17 @@
   .review { flex: none; font-size: 11px; font-weight: 750; padding: 1px 6px; border-radius: 5px; background: var(--warn-bg); color: var(--warn-text); }
   .key-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
   .key-note .small-btn { min-height: 32px; padding: 0 10px; font-size: 13px; }
-  .row:has(.key-select) { align-items: flex-end; }
   .warn { color: var(--warn-text, var(--live)); }
   .row.end { justify-content: flex-end; }
   .grow { flex: 1; min-width: 8em; }
   .name { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .field.compact { width: auto; min-height: 36px; padding: 4px 8px; }
   .small-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
-  .mix-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
-  .mix-box p { margin: 0; }
   .mix-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   textarea { resize: vertical; font-size: 15px; line-height: 1.45; }
   .paste { display: flex; flex-direction: column; gap: 6px; }
   .section-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+  .order li:not(.chip) { display: flex; }
   .icon-btn { min-width: 36px; min-height: 36px; font: inherit; color: var(--muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
   .icon-btn:hover { color: var(--live); background: var(--live-soft); }
   .order { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -969,6 +1004,5 @@
   .ok { margin: 0; color: var(--ok, var(--accent)); font-weight: 600; }
   .actions { position: sticky; bottom: 0; padding: 8px 0; background: var(--surface); }
   summary { cursor: pointer; }
-  .reference-open { align-self: flex-end; }
   .discard { color: var(--live); font-weight: 600; }
 </style>
