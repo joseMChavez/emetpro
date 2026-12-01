@@ -797,7 +797,7 @@
         {/if}
         {#if preparedPosition && (preparedPosition.total ?? 0) > 1}
           <div class="slides-head"><span class="label">{t("stage.slides")}</span>{@render slideLayout()}</div>
-          <SlideStrip content={prepared} style={output.style} tone="prepared" layout={settings.slideView} onselect={goPrepared} />
+          <SlideStrip content={prepared} style={output.style} tone="prepared" layout={settings.slideView} pages={preparedPosition.total} onselect={goPrepared} />
         {/if}
         {#if preparedPosition}<p class="muted small keys-hint">{t("prepared.keysHint")}</p>{/if}
       </div>
@@ -845,7 +845,7 @@
             <StudioSections content={output.content} disabled={busy} onshow={showLive} />
             {#if livePosition && (livePosition.total ?? 0) > 1}
               <div class="slides-head">{@render slideLayout()}</div>
-              <SlideStrip content={output.content} style={output.style} tone="live" layout={settings.slideView} disabled={busy} onselect={goLive} />
+              <SlideStrip content={output.content} style={output.style} tone="live" layout={settings.slideView} pages={livePosition.total} disabled={busy} onselect={goLive} />
               <p class="muted small keys-hint">{t("live.keysHint")}</p>
             {/if}
           </Fold>
