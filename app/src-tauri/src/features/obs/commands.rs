@@ -1,4 +1,5 @@
-use tauri::State;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Manager, State};
 
 use super::{client, obs_failed, ObsState};
 use crate::core::error::CommandError;
@@ -95,10 +96,65 @@ pub async fn obs_cameras(state: State<'_, ObsState>) -> Result<Vec<client::Camer
 }
 
 #[tauri::command]
-pub async fn obs_set_camera(state: State<'_, ObsState>, device: String) -> Result<(), CommandError> {
+pub async fn obs_find_cameras(state: State<'_, ObsState>) -> Result<client::CamerasFound, CommandError> {
     let guard = state.0.read().await;
     let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
-    client::set_camera(client, &device).await.map_err(obs_failed)
+    client::find_cameras(client).await.map_err(obs_failed)
+}
+
+#[tauri::command]
+pub async fn obs_set_camera(state: State<'_, ObsState>, input: String) -> Result<(), CommandError> {
+    let guard = state.0.read().await;
+    let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
+    client::set_camera(client, &input).await.map_err(obs_failed)
+}
+
+/// Como mucho tantas cámaras por petición (la cuadrícula llega a 12).
+const MAX_SHOTS: usize = 16;
+
+#[tauri::command]
+pub async fn obs_camera_shots(state: State<'_, ObsState>, inputs: Vec<String>) -> Result<Vec<Option<String>>, CommandError> {
+    let guard = state.0.read().await;
+    let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
+    let inputs: Vec<String> = inputs.into_iter().take(MAX_SHOTS).collect();
+    Ok(client::camera_shots(client, &inputs).await)
+}
+
+/// Formatos de imagen que OBS sabe mostrar en una fuente de imagen.
+const SCREEN_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+const MAX_SCREEN_BYTES: usize = 40 * 1024 * 1024;
+
+/// La pantalla del templo como imagen en la emisión. Llega el archivo en crudo (`x-ext`: su formato; `x-switch`:
+/// "1" para ponerla al aire). Se guarda en la caché con un nombre nuevo cada vez (OBS no relee un archivo que no
+/// cambió de nombre) y se borran las anteriores.
+#[tauri::command]
+pub async fn obs_show_screen(app: AppHandle, state: State<'_, ObsState>, request: Request<'_>) -> Result<(), CommandError> {
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_ascii_lowercase);
+    let ext = header("x-ext").filter(|e| SCREEN_EXTENSIONS.contains(&e.as_str())).ok_or_else(|| CommandError::Obs { message: "formato de imagen no admitido".into() })?;
+    let switch = header("x-switch").as_deref() == Some("1");
+    let InvokeBody::Raw(bytes) = request.body() else { return Err(CommandError::Obs { message: "sin imagen".into() }) };
+    if bytes.is_empty() || bytes.len() > MAX_SCREEN_BYTES {
+        return Err(CommandError::Obs { message: "imagen vacía o demasiado grande".into() });
+    }
+    let dir = app.path().app_cache_dir().map_err(|e| CommandError::Obs { message: e.to_string() })?.join("obs");
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::Obs { message: e.to_string() })?;
+    let file = dir.join(format!("pantalla-{}.{ext}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&file, bytes).map_err(|e| CommandError::Obs { message: e.to_string() })?;
+    let shown = {
+        let guard = state.0.read().await;
+        let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
+        client::show_screen(client, &file.to_string_lossy(), switch).await.map_err(obs_failed)
+    };
+    // Solo queda la imagen que tiene OBS (o ninguna nueva, si falló).
+    let keep = if shown.is_ok() { Some(file.clone()) } else { None };
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if Some(entry.path()) != keep && entry.file_name().to_string_lossy().starts_with("pantalla-") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    shown
 }
 
 #[tauri::command]

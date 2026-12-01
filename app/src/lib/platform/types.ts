@@ -188,9 +188,13 @@ export interface ObsStatus {
 /** Dónde quedó visible el texto al ponerlo en la emisión. */
 export type ObsTextShown = { kind: "current" } | { kind: "switched"; scene: string } | { kind: "notInScene" };
 
+/** Una cámara de OBS (fuente de tipo cámara), de EmetPro o del usuario. */
 export interface ObsCamera {
-  id: string;
-  name: string;
+  /** Nombre de la fuente en OBS. */
+  input: string;
+  kind: string;
+  /** La que se ve en las escenas de cámara de EmetPro. */
+  onAir: boolean;
 }
 
 // ---- Media Studio (D-029; features/studio/domain.rs) ----
@@ -811,7 +815,14 @@ export interface Platform {
   /** Oculta esa fuente de texto en la escena al aire. */
   obsHideText(source: string): Promise<void>;
   obsCameras(): Promise<ObsCamera[]>;
-  obsSetCamera(device: string): Promise<void>;
+  /** Crea en OBS una fuente por cada cámara conectada que no tenga una. */
+  obsFindCameras(): Promise<{ added: number }>;
+  /** Pone esa cámara en las escenas de cámara de EmetPro (y una de ellas al aire, si no lo estaba). */
+  obsSetCamera(input: string): Promise<void>;
+  /** Lo que ve cada cámara ahora (data URL pequeña), en el mismo orden; null si OBS no la dio. */
+  obsCameraShots(inputs: string[]): Promise<(string | null)[]>;
+  /** La pantalla del templo como imagen en «EmetPro · Pantalla»; `onAir` además pone esa escena al aire. */
+  obsShowScreen(image: Uint8Array, ext: string, onAir: boolean): Promise<void>;
   /** Imagen (data URL) de lo que sale en la emisión. */
   obsPreview(): Promise<string | null>;
   /** Clave vacía = conservar la que ya tiene OBS. */
