@@ -18,7 +18,7 @@ import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
 import { songVoices } from "$lib/features/studio/voices";
 import { chordsFor } from "$lib/features/studio/chordchart";
-import type { MediaSong } from "$lib/platform";
+import type { MediaSong, SongBeat } from "$lib/platform";
 import type { RemoteChords } from "./protocol";
 import { layerKey } from "./board";
 
@@ -268,14 +268,18 @@ setInterval(() => {
   if (studioPlayer.playing) refresh.tick++;
 }, REFRESH_MS);
 
-/** Los acordes de la última canción publicada: se calculan una vez por canción (cambia al guardarla). */
-let chordCache: { song: MediaSong; chords: RemoteChords | null } | null = null;
-function chordsOf(song: MediaSong): RemoteChords | null {
-  if (chordCache?.song !== song) {
-    const duration = song.mode === "track" && song.audio ? song.audio.durationMs : null;
-    chordCache = { song, chords: chordsFor(song, duration) };
+/**
+ * Lo que el teléfono del músico necesita de la canción y no cambia mientras suena (acordes, pulso, dónde empieza
+ * cada sección): se calcula una vez por canción (cambia al guardarla).
+ */
+let songCache: { song: MediaSong; chords: RemoteChords | null; beat: SongBeat | null; starts: number[] } | null = null;
+function songGuide(song: MediaSong) {
+  if (songCache?.song !== song) {
+    const track = song.mode === "track" && song.audio ? song.audio : null;
+    const starts = track ? [...new Set(song.order.flatMap((e) => (e.timing ? [e.timing.startMs] : [])))].sort((a, b) => a - b) : [];
+    songCache = { song, chords: chordsFor(song, track?.durationMs ?? null), beat: track ? (song.beat ?? null) : null, starts };
   }
-  return chordCache.chords;
+  return songCache;
 }
 
 function studioOf(): RemoteStudio | null {
@@ -306,7 +310,9 @@ function studioOf(): RemoteStudio | null {
     ms,
     activity: studioCanMix() ? studioOnScreen.activity : null,
     voices: song.mode === "track" && song.audio ? songVoices(song, song.audio.durationMs) : null,
-    chords: chordsOf(song),
+    chords: songGuide(song).chords,
+    beat: songGuide(song).beat,
+    starts: songGuide(song).starts,
     sections: sectionsOnScreen().flatMap((s) => {
       const section = song.sections.find((x) => x.id === s.id);
       return section ? [{ id: s.id, name: sectionName(song, section), current: s.current }] : [];
