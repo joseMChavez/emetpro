@@ -7,6 +7,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::domain::{is_web_link, AudioTrack, Issue, Level, MediaSong, Mix, Stems, MAX_PARTS};
 use super::separate::mixdown::{self, VoiceCompensation};
+use super::separate::audio;
 use super::separate::runtime as separator;
 use super::{prepare, whisper, AUDIO_DIR};
 use sha2::Digest;
@@ -64,7 +65,9 @@ async fn copy_track(dir: PathBuf, source: PathBuf) -> Result<PathBuf, CommandErr
         .map_err(|e| CommandError::CopyFailed { file, reason: e.to_string() })
 }
 
-/// El audio de un video, en `pistas/video-<huella>/<nombre>.m4a`. Si ya se sacó antes, se reusa.
+/// El audio de un video, en `pistas/video-<huella>/<nombre>.m4a`, en un formato que la app sabe leer (para separar,
+/// sacar la letra o la tonalidad). Si ya se sacó antes y se puede leer, se reusa. También para un audio que la app
+/// no sabe leer (un .opus).
 /// Sin avconvert ni ffmpeg, se copia el video entero y la consola decodifica su audio (más lento y con más memoria).
 async fn track_from_video(dir: PathBuf, source: PathBuf) -> Result<PathBuf, CommandError> {
     let file = source.display().to_string();
@@ -75,14 +78,15 @@ async fn track_from_video(dir: PathBuf, source: PathBuf) -> Result<PathBuf, Comm
     std::hash::Hash::hash(&(&source, meta.len(), modified), &mut hasher);
     let folder = dir.join(format!("video-{:016x}", std::hash::Hasher::finish(&hasher)));
     let target = folder.join(format!("{stem}.m4a"));
-    if target.is_file() {
+    let cached = target.clone();
+    if tauri::async_runtime::spawn_blocking(move || cached.is_file() && audio::can_decode(&cached)).await.map_err(internal)? {
         return Ok(target);
     }
     let partial = folder.join(".extrayendo.m4a");
     let (from, to) = (source.clone(), partial.clone());
     let extracted = tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| Some(e.to_string()))?;
-        extract_audio(&from, &to)
+        extract_audio(&from, &to, &audio::can_decode)
     })
     .await
     .map_err(internal)?;
@@ -140,7 +144,11 @@ pub async fn studio_pick_audio(app: AppHandle, title: String, filter_name: Strin
     let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let dir = audio_dir(&app)?;
     let from_video = has_extension(&source, VIDEO_EXTENSIONS);
-    let track = if from_video {
+    let unreadable = {
+        let source = source.clone();
+        tauri::async_runtime::spawn_blocking(move || is_audio(&source) && !audio::can_decode(&source)).await.map_err(internal)?
+    };
+    let track = if from_video || unreadable {
         track_from_video(dir, source).await?
     } else if is_audio(&source) {
         copy_track(dir, source).await?

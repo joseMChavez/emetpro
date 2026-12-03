@@ -132,10 +132,11 @@ pub fn convert(source: &Path, cache: &Path) -> Result<PathBuf, VideoError> {
     Err(VideoError::Failed(failures.join(" · ")))
 }
 
-/// Err con la última línea que el programa escribió como error.
 /// Saca solo el audio de un video a `target` (.m4a), para las pistas de Media Studio (D-029). Primero copia el audio
 /// tal cual (el AAC de un mp4 o de un iPhone: segundos y sin perder calidad); si no se puede, lo pasa a AAC.
-pub fn extract_audio(source: &Path, target: &Path) -> Result<(), VideoError> {
+/// `readable` dice si la app sabe leer lo que salió: el Opus de un .webm se copia sin error a un .m4a que luego no se
+/// puede separar ni analizar, así que se pasa a AAC.
+pub fn extract_audio(source: &Path, target: &Path, readable: &dyn Fn(&Path) -> bool) -> Result<(), VideoError> {
     let mut attempts: Vec<(&'static str, Command)> = Vec::new();
     let avconvert = Path::new("/usr/bin/avconvert");
     if cfg!(target_os = "macos") && avconvert.is_file() {
@@ -163,7 +164,8 @@ pub fn extract_audio(source: &Path, target: &Path) -> Result<(), VideoError> {
     for (name, command) in attempts {
         let _ = std::fs::remove_file(target);
         match run(command) {
-            Ok(()) if target.metadata().is_ok_and(|m| m.len() > 0) => return Ok(()),
+            Ok(()) if target.metadata().is_ok_and(|m| m.len() > 0) && readable(target) => return Ok(()),
+            Ok(()) if target.metadata().is_ok_and(|m| m.len() > 0) => failures.push(format!("{name}: el audio no se puede leer")),
             Ok(()) => failures.push(format!("{name}: no creó el archivo")),
             Err(reason) => failures.push(format!("{name}: {reason}")),
         }
@@ -172,6 +174,7 @@ pub fn extract_audio(source: &Path, target: &Path) -> Result<(), VideoError> {
     Err(VideoError::Failed(failures.join(" · ")))
 }
 
+/// Err con la última línea que el programa escribió como error.
 fn run(mut command: Command) -> Result<(), String> {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -248,13 +251,22 @@ mod tests {
             return;
         }
         let audio = dir.join("clip.m4a");
-        assert!(extract_audio(&video, &audio).is_ok());
+        assert!(extract_audio(&video, &audio, &|_| true).is_ok());
         assert!(std::fs::metadata(&audio).unwrap().len() > 1000);
         // Un archivo que no es un video falla con el motivo, sin dejar nada a medias.
         std::fs::write(dir.join("roto.mp4"), b"no es un video").unwrap();
         let broken = dir.join("roto.m4a");
-        assert!(matches!(extract_audio(&dir.join("roto.mp4"), &broken), Err(VideoError::Failed(_))));
+        assert!(matches!(extract_audio(&dir.join("roto.mp4"), &broken, &|_| true), Err(VideoError::Failed(_))));
         assert!(!broken.exists());
+        // Si lo copiado no se puede leer (el Opus de un .webm), se pasa a AAC: el segundo intento.
+        let tries = std::cell::Cell::new(0);
+        let again = dir.join("otra.m4a");
+        assert!(extract_audio(&video, &again, &|_| {
+            tries.set(tries.get() + 1);
+            tries.get() > 1
+        })
+        .is_ok());
+        assert_eq!(tries.get(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
