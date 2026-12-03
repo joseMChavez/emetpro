@@ -25,12 +25,12 @@ export async function loadSeparator() {
 const canceled = (e: unknown) => (e as { code?: string })?.code === "separatorCanceled";
 
 /** true si quedó listo. */
-export async function downloadSeparator(): Promise<boolean> {
+export async function downloadSeparator(accepted: boolean): Promise<boolean> {
   if (separator.download) return false;
   separator.error = null;
   separator.download = { done: 0, total: separator.status?.size ?? 0 };
   try {
-    await platform.studioSeparatorDownload();
+    await platform.studioSeparatorDownload(accepted);
     return true;
   } catch (e) {
     if (!canceled(e)) separator.error = toMessage(e);

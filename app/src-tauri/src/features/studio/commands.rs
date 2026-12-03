@@ -345,7 +345,12 @@ pub fn studio_separator_status(app: AppHandle) -> Result<SeparatorStatus, Comman
 
 /// Descarga el motor y el modelo para quitar la voz (solo cuando el usuario lo pide). Avance: «separator-progress».
 #[tauri::command]
-pub async fn studio_separator_download(app: AppHandle) -> Result<(), CommandError> {
+pub async fn studio_separator_download(app: AppHandle, accepted: bool) -> Result<(), CommandError> {
+    // Los pesos de htdemucs no tienen licencia MIT (su autor los limita a investigación): sin aceptar el aviso no se
+    // descargan, aunque la interfaz se equivoque y lo pida.
+    if !accepted {
+        return Err(CommandError::SeparatorTerms);
+    }
     let data = app.path().app_data_dir().map_err(internal)?;
     let emitter = app.clone();
     let total = separator::download_size();

@@ -8,8 +8,11 @@
 
   let percent = $derived(separator.download && separator.download.total > 0 ? Math.floor((separator.download.done / separator.download.total) * 100) : 0);
 
+  // Los pesos de htdemucs no son MIT (D-029): se descargan solo tras leer el aviso y aceptarlo.
+  let accepted = $state(false);
+
   async function start() {
-    if (await downloadSeparator()) onready?.();
+    if (await downloadSeparator(accepted)) onready?.();
   }
 </script>
 
@@ -20,13 +23,20 @@
     <button type="button" class="btn ghost" onclick={cancelSeparator}>{t("whisper.cancel")}</button>
   </div>
 {:else if separator.status}
+  <div class="terms">
+    <p class="small">{t("separator.terms")}</p>
+    <label class="small"><input type="checkbox" bind:checked={accepted} /> {t("separator.accept")}</label>
+  </div>
   <div class="offer">
-    <button type="button" class="btn" onclick={start} disabled={separator.status.busy}>{t("separator.download", { size: megabytes(separator.status.size) })}</button>
+    <button type="button" class="btn" onclick={start} disabled={separator.status.busy || !accepted}>{t("separator.download", { size: megabytes(separator.status.size) })}</button>
     <span class="muted small">{t("separator.downloadHint")}</span>
   </div>
 {/if}
 
 <style>
   .progress, .offer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .terms { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+  .terms p { margin: 0; }
+  .terms label { display: flex; align-items: center; gap: 6px; }
   progress { flex: 1; min-width: 120px; accent-color: var(--accent); }
 </style>

@@ -76,7 +76,11 @@ const RUNTIME: Option<Runtime> = None;
 /// Avisos de licencia que se guardan junto a la biblioteca (la licencia MIT pide conservarlos).
 const NOTICES: &[&str] = &["onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"];
 
-const HTDEMUCS_NOTICE: &str = "htdemucs (Demucs v4), de Meta Platforms, Inc. Licencia MIT.\n\
+const HTDEMUCS_NOTICE: &str = "htdemucs (Demucs v4), de Meta Platforms, Inc.\n\
+El código de Demucs tiene licencia MIT, pero su autor dijo que los pesos del modelo (este archivo) no están cubiertos\n\
+por ella y son solo para investigación: https://github.com/facebookresearch/demucs/issues/327 y /issues/508.\n\
+EmetPro no concede ningún permiso sobre ellos: quien los descarga y usa decide si su uso lo permite y lo hace bajo su\n\
+responsabilidad.\n\
 https://github.com/facebookresearch/demucs\n\
 Exportado a ONNX con demucs.onnx (Sevag Hanssian, licencia MIT): https://github.com/sevagh/demucs.onnx\n";
 

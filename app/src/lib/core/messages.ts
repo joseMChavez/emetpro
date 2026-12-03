@@ -41,6 +41,7 @@ export function toMessage(e: unknown): Message {
     case "separatorCanceled": return { key: "error.separatorCanceled" };
     case "separatorUnavailable": return { key: "error.separatorUnavailable" };
     case "separatorMissing": return { key: "error.separatorMissing" };
+    case "separatorTerms": return { key: "error.separatorTerms" };
     case "separatorDownload": return { key: "error.separatorDownload", params: { message: err.message } };
     case "separateFailed": return { key: "error.separateFailed", params: { reason: err.reason } };
     case "prepareFailed": return { key: "error.prepareFailed", params: { reason: err.reason } };
