@@ -1218,6 +1218,7 @@ const en: Record<MessageKey, string> = {
   "studio.cancel": "Cancel",
   "studio.validate": "Check",
   "studio.save": "Save",
+  "studio.kind.title": "Title",
   "studio.kind.intro": "Intro",
   "studio.kind.verse": "Verse",
   "studio.kind.preChorus": "Pre-chorus",

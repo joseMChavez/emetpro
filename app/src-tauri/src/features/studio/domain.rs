@@ -27,6 +27,8 @@ pub enum SongMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SectionKind {
+    /// El título de la canción, en grande y centrado (D-039). Se crea solo al guardar una canción sin letra.
+    Title,
     Intro,
     Verse,
     PreChorus,

@@ -26,7 +26,7 @@
   import { alignSlides, applySync, heardWords, type PrepareChoice } from "./sync";
   import { heardLines, lyricsDraft } from "./whisper";
   import { parseLyrics } from "./parse";
-  import { dropTroubledTimings, expand, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
+  import { dropTroubledTimings, expand, withTitleSlide, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
   import { ALL, FIXED_ROLES } from "./voices";
   import { clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, slideAt, slideStarts, slideWords, wordsInSlide } from "./timeline";
 
@@ -739,11 +739,15 @@
     if (saving) return;
     saving = true;
     try {
-      const outcome = await saveStudioSong(snapshot());
+      // Sin letra: se guarda con una diapositiva con su título (se ve en el editor si no se pudo guardar).
+      const ready = withTitleSlide(snapshot());
+      const outcome = await saveStudioSong(ready);
       issues = outcome.issues;
+      song.sections = ready.sections;
+      song.order = ready.order;
       if (outcome.saved) {
         dirty = false;
-        close(snapshot());
+        close(ready);
       } else {
         // No se guardó: que se vea por qué.
         requestAnimationFrame(() => issuesBox?.scrollIntoView({ block: "center", behavior: "smooth" }));

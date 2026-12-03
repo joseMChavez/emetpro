@@ -1217,6 +1217,7 @@ const es = {
   "studio.cancel": "Cancelar",
   "studio.validate": "Validar",
   "studio.save": "Guardar",
+  "studio.kind.title": "Título",
   "studio.kind.intro": "Intro",
   "studio.kind.verse": "Estrofa",
   "studio.kind.preChorus": "Pre-coro",

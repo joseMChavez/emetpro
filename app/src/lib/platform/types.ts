@@ -201,7 +201,7 @@ export interface ObsCamera {
 // Tiempos en ms desde el comienzo de la pista; solo comienzos: cada tramo dura hasta que empieza el siguiente.
 
 export type SongMode = "track" | "live";
-export type SectionKind = "intro" | "verse" | "preChorus" | "chorus" | "bridge" | "instrumental" | "interlude" | "tag" | "outro" | "custom";
+export type SectionKind = "title" | "intro" | "verse" | "preChorus" | "chorus" | "bridge" | "instrumental" | "interlude" | "tag" | "outro" | "custom";
 
 export interface AudioTrack {
   path: string;
