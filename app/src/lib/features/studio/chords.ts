@@ -6,7 +6,7 @@
 // probable, con un coste por cambiar, para que no salte de acorde en cada tramo (un paso o una nota de la melodía
 // no son un acorde nuevo). Lo mejor es pasarle la parte «Resto» con el bajo (sin voz ni batería), si la canción
 // está separada.
-import type { ChordLine, ChordMark, MediaSong, MusicalKey } from "$lib/platform";
+import type { ChordLine, ChordMark, MediaSong, MusicalKey, SongSection, Timing } from "$lib/platform";
 import { chordSymbol, fft } from "./key";
 
 const FRAME = 4096;
@@ -231,6 +231,49 @@ function changes(segments: ChordSegment[], from: number, to: number): { ms: numb
   return out;
 }
 
+/** Cuándo empieza cada palabra de una sección en una aparición: la marca de la palabra si se marcó; si no, la línea
+ *  repartida por letras (y una línea sin tiempo, repartida por igual dentro de su diapositiva). */
+export function sectionWordTimes(section: SongSection, timing: Timing, to: number): { line: number; word: number; ms: number }[] {
+  const lineStarts: { line: number; text: string; start: number | null; words: number[] }[] = [];
+  let index = 0;
+  section.slides.forEach((slide, si) => {
+    const cue = timing.slides.find((c) => c.slide === slide.id);
+    const nextCue = section.slides.slice(si + 1).map((s) => timing.slides.find((c) => c.slide === s.id)).find(Boolean);
+    const slideEnd = nextCue?.startMs ?? to;
+    slide.lines.forEach((text, li) => {
+      const lc = cue?.lines?.[li];
+      const start = lc?.startMs ?? (cue ? cue.startMs + ((slideEnd - cue.startMs) * li) / slide.lines.length : null);
+      lineStarts.push({ line: index++, text, start, words: lc?.words ?? [] });
+    });
+  });
+  const out: { line: number; word: number; ms: number }[] = [];
+  lineStarts.forEach((l, i) => {
+    if (l.start === null) return;
+    const end = lineStarts.slice(i + 1).find((n) => n.start !== null)?.start ?? to;
+    const ws = [...l.text.matchAll(/\S+/g)];
+    ws.forEach((m, w) => {
+      const ms = l.words[w] ?? l.start! + ((end - l.start!) * (m.index ?? 0)) / Math.max(1, l.text.length);
+      out.push({ line: l.line, word: w, ms });
+    });
+  });
+  return out;
+}
+
+/** Sin el mismo acorde dos veces seguidas (al leer): pasa cuando el de en medio cayó en la misma palabra. */
+function withoutRepeats(lines: ChordLine[]): ChordLine[] {
+  let last: string | null = null;
+  return lines
+    .map((l) => ({
+      ...l,
+      marks: l.marks.filter((m) => {
+        const repeated = m.chord === last;
+        last = m.chord;
+        return !repeated;
+      }),
+    }))
+    .filter((l) => l.marks.length > 0);
+}
+
 /**
  * Los acordes detectados, puestos sobre la letra: en cada sección, la primera aparición con tiempos propios dice
  * cuándo suena cada palabra (por palabra si se marcó; si no, repartiendo la línea por letras). Cada cambio de acorde
@@ -253,30 +296,7 @@ export function placeChords(song: MediaSong, segments: ChordSegment[], durationM
       continue;
     }
 
-    // Cuándo empieza cada palabra de la sección.
-    const lineStarts: { line: number; text: string; start: number | null; words: number[] }[] = [];
-    let index = 0;
-    section.slides.forEach((slide, si) => {
-      const cue = entry.timing!.slides.find((c) => c.slide === slide.id);
-      const nextCue = section.slides.slice(si + 1).map((s) => entry.timing!.slides.find((c) => c.slide === s.id)).find(Boolean);
-      const slideEnd = nextCue?.startMs ?? to;
-      slide.lines.forEach((text, li) => {
-        const lc = cue?.lines?.[li];
-        // Sin tiempo propio, la línea se reparte por igual dentro de su diapositiva.
-        const start = lc?.startMs ?? (cue ? cue.startMs + ((slideEnd - cue.startMs) * li) / slide.lines.length : null);
-        lineStarts.push({ line: index++, text, start, words: lc?.words ?? [] });
-      });
-    });
-    const wordTimes: { line: number; word: number; ms: number }[] = [];
-    lineStarts.forEach((l, i) => {
-      if (l.start === null) return;
-      const end = lineStarts.slice(i + 1).find((n) => n.start !== null)?.start ?? to;
-      const ws = [...l.text.matchAll(/\S+/g)];
-      ws.forEach((m, w) => {
-        const ms = l.words[w] ?? l.start! + ((end - l.start!) * (m.index ?? 0)) / Math.max(1, l.text.length);
-        wordTimes.push({ line: l.line, word: w, ms });
-      });
-    });
+    const wordTimes = sectionWordTimes(section, entry.timing, to);
     if (wordTimes.length === 0) continue;
 
     const byLine = new Map<number, ChordMark[]>();
@@ -297,8 +317,8 @@ export function placeChords(song: MediaSong, segments: ChordSegment[], durationM
     }
     const lines: ChordLine[] = [];
     if (intro.length) lines.push({ before: 0, marks: intro.slice(0, MAX_INSTRUMENTAL) });
-    for (const [line, marks] of [...byLine].sort((a, b) => a[0] - b[0])) lines.push({ line, marks });
-    out.set(section.id, lines);
+    for (const [line, marks] of [...byLine].sort((a, b) => a[0] - b[0])) lines.push({ line, marks: marks.sort((a, b) => a.word - b.word) });
+    out.set(section.id, withoutRepeats(lines));
   }
   return out;
 }

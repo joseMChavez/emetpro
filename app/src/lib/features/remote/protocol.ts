@@ -100,6 +100,20 @@ export type RemoteLive =
   /** Imagen, video, reloj…: el teléfono muestra la descripción de la consola. */
   | { kind: "other"; description: string };
 
+/** Una línea del cifrado para el músico (D-036): la letra con sus acordes, o solo acordes (`text` null: una intro). */
+export interface RemoteChordLine {
+  text: string | null;
+  marks: { word: number; chord: string }[];
+}
+
+/** Los acordes de la canción en pantalla, para el teléfono del músico. */
+export interface RemoteChords {
+  /** El cifrado de cada sección que tiene acordes, por id. */
+  sections: Record<string, RemoteChordLine[]>;
+  /** Cada cambio de acorde en la pista: [ms, sección, línea del cifrado, acorde n.º de esa línea]. Vacío sin pista. */
+  timeline: [number, string, number, number][];
+}
+
 /** Una canción de Media Studio en pantalla (D-029). */
 export interface RemoteStudio {
   /** null = en directo (sin pista): solo secciones. */
@@ -126,6 +140,8 @@ export interface RemoteStudio {
   /** Quién canta cuándo (D-033), si se preparó en el ensayo: los papeles de la canción y los tramos de cada uno. */
   voices?: SongVoices | null;
   sections: { id: string; name: string; current: boolean }[];
+  /** Los acordes (D-036), si la canción los tiene. */
+  chords?: RemoteChords | null;
   /**
    * Se puso otra cosa en pantalla y la canción sigue sonando: su título. `asking`: todavía no se eligió entre
    * terminarla o dejarla de fondo; `soft`: suena de fondo, más suave.

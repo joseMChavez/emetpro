@@ -9,6 +9,8 @@
   import { onMount } from "svelte";
   import { clock, cueAt, partOf } from "$lib/features/studio/cues";
   import { ALL, FIXED_ROLES, fitToVoice, isFixed } from "$lib/features/studio/voices";
+  import { chordAt } from "$lib/features/studio/chordchart";
+  import { displayChord, type ChordNotation } from "$lib/features/studio/chordpro";
 
   let {
     status,
@@ -31,6 +33,28 @@
   } = $props();
 
   const STORAGE = "emetpro-remote-instrument";
+  /** Cómo quiere ver los acordes este músico (D-036): se queda en su teléfono. */
+  const NOTATION_STORAGE = "emetpro-remote-notation";
+  const NOTATIONS: ChordNotation[] = ["letters", "solfege", "numbers"];
+  let notation = $state<ChordNotation>(readNotation());
+
+  function readNotation(): ChordNotation {
+    try {
+      const value = localStorage.getItem(NOTATION_STORAGE);
+      return NOTATIONS.includes(value as ChordNotation) ? (value as ChordNotation) : "letters";
+    } catch {
+      return "letters";
+    }
+  }
+
+  function setNotation(value: ChordNotation) {
+    notation = value;
+    try {
+      localStorage.setItem(NOTATION_STORAGE, value);
+    } catch {
+      // Sin almacenamiento: vale mientras la página siga abierta.
+    }
+  }
   /** Si canta, qué papel (D-033): «lead», «choir», «solo» o el nombre de uno propio de las canciones. */
   const VOICE_STORAGE = "emetpro-remote-voice";
   let chosenVoice = $state<string | null>(readVoice());
@@ -184,6 +208,24 @@
   let studio = $derived(status?.studio ?? null);
   let current = $derived(studio?.sections.find((s) => s.current)?.name ?? null);
   let lyric = $derived(status?.live.kind === "text" ? status.live.text : null);
+
+  // Acordes (D-036): con pista, el que suena y el siguiente según el reloj; sin pista, el cifrado de la sección.
+  let chords = $derived(studio?.chords ?? null);
+  let timeline = $derived(chords?.timeline ?? []);
+  let at = $derived(chordAt(timeline, position));
+  let chordOpts = $derived({ transpose: studio?.transpose ?? 0, notation, key: studio?.key ?? null });
+  let show = (chord: string) => displayChord(chord, chordOpts);
+  /** Qué acorde es cada punto de la línea de tiempo. */
+  function chordOf(i: number): string | null {
+    const item = timeline[i];
+    return item ? (chords?.sections[item[1]]?.[item[2]]?.marks[item[3]]?.chord ?? null) : null;
+  }
+  let nowChord = $derived(at.now >= 0 ? chordOf(at.now) : null);
+  let nextChord = $derived(at.next >= 0 ? chordOf(at.next) : null);
+  /** La sección del cifrado: la del acorde que suena (con pista) o la que está en pantalla. */
+  let chartId = $derived(at.now >= 0 && anchor.playing ? timeline[at.now][1] : (studio?.sections.find((s) => s.current)?.id ?? null));
+  let chart = $derived(chartId ? (chords?.sections[chartId] ?? null) : null);
+  let lit = $derived(at.now >= 0 && timeline[at.now][1] === chartId ? { line: timeline[at.now][2], mark: timeline[at.now][3] } : null);
   let instrument = $derived(chat?.instrument ?? null);
 </script>
 
@@ -260,7 +302,49 @@
   {:else}
     <p class="muted">{t("musician.noSong")}</p>
   {/if}
-  {#if lyric}<p class="lyric">{lyric}</p>{/if}
+  {#if chords}
+    {#if timeline.length > 0}
+      <!-- Grandes, para leerlos desde el atril: el que suena y el siguiente. -->
+      <div class="chords-now" aria-live="polite">
+        <div class="chord-box now-chord">
+          <span class="muted small">{t("chords.now")}</span>
+          <strong>{nowChord ? show(nowChord) : "—"}</strong>
+        </div>
+        <div class="chord-box">
+          <span class="muted small">{t("chords.next")}</span>
+          <strong>{nextChord ? show(nextChord) : "—"}</strong>
+        </div>
+      </div>
+    {/if}
+    {#if chart}
+      <div class="chart" aria-label={t("chords.chart")}>
+        {#each chart as line, li (li)}
+          {#if line.text === null}
+            <div class="chord-row">
+              {#each line.marks as m, mi (mi)}<span class="chord" class:lit={lit?.line === li && lit.mark === mi}>{show(m.chord)}</span>{/each}
+            </div>
+          {:else}
+            {@const words = line.text.split(/\s+/).filter(Boolean)}
+            <div class="lyric-row">
+              {#each words as word, wi (wi)}
+                {@const mi = line.marks.findIndex((m) => m.word === wi)}
+                <span class="word"><span class="chord" class:lit={lit?.line === li && lit.mark === mi}>{mi >= 0 ? show(line.marks[mi].chord) : "\u00a0"}</span>{word}</span>
+              {/each}
+              {#each line.marks.filter((m) => m.word >= words.length) as m, ti (ti)}
+                <span class="word"><span class="chord">{show(m.chord)}</span>&nbsp;</span>
+              {/each}
+            </div>
+          {/if}
+        {/each}
+      </div>
+    {:else if lyric}<p class="lyric">{lyric}</p>{/if}
+    <div class="notation" role="radiogroup" aria-label={t("chords.notation")}>
+      <span class="muted small">{t("chords.notation")}</span>
+      {#each NOTATIONS as option (option)}
+        <button class="btn" role="radio" aria-checked={notation === option} disabled={option === "numbers" && !studio?.key} onclick={() => setNotation(option)}>{t(`chords.notation.${option}`)}</button>
+      {/each}
+    </div>
+  {:else if lyric}<p class="lyric">{lyric}</p>{/if}
   {#if studio?.mix}
     <PhoneMixer mix={studio.mix} mixing={studio.mixing} {online} {command} />
   {/if}
@@ -310,6 +394,20 @@
   .roles .btn { flex: 1 1 auto; min-height: 44px; }
   .roles .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .lyric { font-size: 20px; font-weight: 600; line-height: 1.35; white-space: pre-line; }
+  .chords-now { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
+  .chord-box { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px; border-radius: 14px; border: 2px solid var(--border); }
+  .chord-box strong { font-size: 40px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .now-chord { border-color: var(--accent); background: var(--accent-soft); }
+  .now-chord strong { font-size: 56px; color: var(--accent); }
+  .chart { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); }
+  .lyric-row { display: flex; flex-wrap: wrap; column-gap: 0.35em; font-size: 18px; line-height: 1.2; }
+  .word { display: inline-flex; flex-direction: column; }
+  .chord { font-weight: 800; font-size: 0.85em; color: var(--accent); min-height: 1.2em; border-radius: 4px; padding: 0 2px; margin-left: -2px; }
+  .chord.lit { color: #fff; background: var(--accent); }
+  .chord-row { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 18px; }
+  .notation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .notation .btn { min-height: 36px; padding: 0 12px; }
+  .notation .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
   .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }
   .sheet { width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
