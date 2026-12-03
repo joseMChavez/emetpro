@@ -160,8 +160,10 @@
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 4px; }
   td { padding: 2px 4px; vertical-align: middle; }
-  td.file { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.file { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   tr.skip td.file { text-decoration: line-through; color: var(--muted); }
   td input, td select { width: 100%; }
+  /* Los tipos («Guitarra eléctrica», «Guía hablada») no deben cortarse. */
+  td select { min-width: 12em; }
   progress { flex: 1; min-width: 120px; accent-color: var(--accent); }
 </style>
