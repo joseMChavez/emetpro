@@ -284,8 +284,7 @@ fn scan(picked: Vec<PathBuf>, folder: bool) -> Result<MultitrackScan, CommandErr
 }
 
 /// Abre el selector (una carpeta, o archivos y zips) y propone qué es cada pista. None si se canceló.
-#[tauri::command]
-pub async fn studio_multitrack_pick(app: AppHandle, folder: bool, title: String, filter_name: String) -> Result<Option<MultitrackScan>, CommandError> {
+pub async fn pick(app: AppHandle, folder: bool, title: String, filter_name: String) -> Result<Option<MultitrackScan>, CommandError> {
     let mode = if folder { picker::Mode::Folder } else { picker::Mode::Files };
     let filter = (!folder).then(|| (filter_name, picker::dialog_extensions(&[READABLE, &["zip"]])));
     let request = picker::Request { title, filter, mode };
@@ -428,8 +427,7 @@ fn run(job: Job, progress: impl Fn(usize, usize)) -> Result<ImportedMultitrack, 
 /// Importa lo elegido en `studio_multitrack_pick` según lo que confirmó el usuario: cada pista en FLAC en su propia
 /// carpeta dentro de «pistas», y la pista completa. Avance: «multitrack-progress». Si falla o se cancela, no queda
 /// nada a medias.
-#[tauri::command]
-pub async fn studio_multitrack_import(app: AppHandle, scan: String, choices: Vec<Choice>, title: String) -> Result<ImportedMultitrack, CommandError> {
+pub async fn import(app: AppHandle, scan: String, choices: Vec<Choice>, title: String) -> Result<ImportedMultitrack, CommandError> {
     let pending = PENDING.lock().unwrap().take_if(|p| p.id == scan).ok_or(CommandError::InvalidContent)?;
     let candidates = pending.candidates;
     let mut seen = std::collections::HashSet::new();
@@ -477,8 +475,7 @@ pub async fn studio_multitrack_import(app: AppHandle, scan: String, choices: Vec
     result
 }
 
-#[tauri::command]
-pub fn studio_multitrack_cancel() {
+pub fn cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 

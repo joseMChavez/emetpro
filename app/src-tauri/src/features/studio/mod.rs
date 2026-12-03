@@ -78,9 +78,9 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::studio_mix,
             commands::studio_export_stems,
             commands::studio_stem_activity,
-            multitrack::studio_multitrack_pick,
-            multitrack::studio_multitrack_import,
-            multitrack::studio_multitrack_cancel,
+            commands::studio_multitrack_pick,
+            commands::studio_multitrack_import,
+            commands::studio_multitrack_cancel,
         ])
         .build()
 }

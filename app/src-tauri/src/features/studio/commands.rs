@@ -651,3 +651,25 @@ fn safe_file_name(name: &str) -> String {
     let clean = clean.trim().trim_end_matches('.').to_string();
     if clean.is_empty() { "cancion".into() } else { clean.chars().take(80).collect() }
 }
+
+// Multipistas (D-039). Los comandos van aquí y no en multitrack.rs: build.rs solo da permiso a los de commands.rs.
+
+#[tauri::command]
+pub async fn studio_multitrack_pick(app: AppHandle, folder: bool, title: String, filter_name: String) -> Result<Option<super::multitrack::MultitrackScan>, CommandError> {
+    super::multitrack::pick(app, folder, title, filter_name).await
+}
+
+#[tauri::command]
+pub async fn studio_multitrack_import(
+    app: AppHandle,
+    scan: String,
+    choices: Vec<super::multitrack::Choice>,
+    title: String,
+) -> Result<super::multitrack::ImportedMultitrack, CommandError> {
+    super::multitrack::import(app, scan, choices, title).await
+}
+
+#[tauri::command]
+pub fn studio_multitrack_cancel() {
+    super::multitrack::cancel()
+}
