@@ -234,6 +234,11 @@ class Player {
     cancelAnimationFrame(this.frame);
   }
 
+  /** El audio de la pista, para sonar encima en su mismo reloj (el clic del editor). null sin pista cargada. */
+  audio(): AudioContext | null {
+    return this.buffer ? this.ctx : null;
+  }
+
   /** Posición actual, del reloj del audio. */
   now(): number {
     if (!this.playing || !this.ctx) return this.offset * 1000;
