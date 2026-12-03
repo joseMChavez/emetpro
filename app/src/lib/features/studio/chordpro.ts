@@ -2,7 +2,7 @@
 // templo nunca los muestra): van aparte en cada sección, anclados a una palabra. En el editor se escriben en
 // ChordPro, «[G]Sublime [D]gracia», y también se entiende el formato de los cifrados de internet, con los acordes en
 // la línea de encima. Puro, para probarlo con vitest.
-import type { ChordLine, ChordMark, SongSection } from "$lib/platform/types";
+import type { ChordLine, ChordMark, MusicalKey, SongSection } from "$lib/platform/types";
 
 const LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
 const LETTER_PC = [0, 2, 4, 5, 7, 9, 11];
@@ -219,4 +219,42 @@ export function chordText(section: SongSection): string {
 /** Hay algún acorde en la canción. */
 export function hasChords(sections: SongSection[]): boolean {
   return sections.some((s) => (s.chords ?? []).some((c) => c.marks.length > 0));
+}
+
+// ---- Cómo lo ve cada músico ----
+
+/** Cifrado americano, do-re-mi o números (grados de la tonalidad: «1 4 5 6m»). */
+export type ChordNotation = "letters" | "solfege" | "numbers";
+
+const SHARPS = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const FLATS = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+const SOLFEGE_OF: Record<string, string> = { C: "Do", D: "Re", E: "Mi", F: "Fa", G: "Sol", A: "La", B: "Si" };
+const DEGREES = ["1", "♭2", "2", "♭3", "3", "4", "♯4", "5", "♭6", "6", "♭7", "7"];
+/** Tonalidades que se escriben con bemoles. */
+const FLAT_MAJOR = new Set([5, 10, 3, 8, 1]);
+const FLAT_MINOR = new Set([2, 7, 0, 5, 10, 3]);
+
+function spell(pc: number, flats: boolean, notation: ChordNotation): string {
+  const letter = (flats ? FLATS : SHARPS)[((pc % 12) + 12) % 12];
+  return notation === "solfege" ? SOLFEGE_OF[letter[0]] + letter.slice(1) : letter;
+}
+
+/**
+ * Un acorde como lo ve un músico: subido o bajado con el tono de la canción y en su notación. Sin tonalidad, los
+ * números no se pueden calcular y se muestra en letra. Lo que no es un acorde («x2») se deja como está.
+ */
+export function displayChord(chord: string, opts: { transpose: number; notation: ChordNotation; key: MusicalKey | null }): string {
+  const p = parseChord(chord);
+  if (!p) return chord;
+  const { transpose, key } = opts;
+  if (opts.notation === "numbers" && key) {
+    const degree = (pc: number) => DEGREES[(((pc - key.tonic) % 12) + 12) % 12];
+    return degree(p.root) + p.suffix + (p.bass ? `/${degree(p.bass.pc)}` : "");
+  }
+  const notation = opts.notation === "numbers" ? "letters" : opts.notation;
+  const target = key ? (((key.tonic + transpose) % 12) + 12) % 12 : null;
+  // Con tonalidad, la grafía de la tonalidad en que suena; sin ella, la que se escribió.
+  const flats = key && target !== null ? (key.minor ? FLAT_MINOR : FLAT_MAJOR).has(target) : p.rootName.includes("♭");
+  const root = spell(p.root + transpose, flats, notation);
+  return root + p.suffix + (p.bass ? `/${spell(p.bass.pc + transpose, flats, notation)}` : "");
 }

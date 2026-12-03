@@ -180,4 +180,15 @@ describe("acordes de la pista", () => {
     // Coro de 17 a 30 s repartido por letras: «Gloria» a los 17 s, «a» a los 24 s, «Dios» a los 26 s.
     expect(placed.get("c")).toEqual([{ line: 0, marks: [{ word: 0, chord: "C" }, { word: 2, chord: "G" }] }]);
   });
+
+  it("no escribe el mismo acorde dos veces seguidas", () => {
+    const song = {
+      sections: [{ id: "c", kind: "chorus", label: "", slides: [{ id: "c1", lines: ["Gloria a Dios"] }] }],
+      order: [{ id: "e", section: "c", timing: { startMs: 0, slides: [{ slide: "c1", startMs: 0, lines: [{ startMs: 0, words: [0, 4000, 8000] }] }] } }],
+    } as unknown as MediaSong;
+    const seg = (startMs: number, endMs: number, root: number): ChordSegment => ({ startMs, endMs, chord: { root, minor: false } });
+    // G, D (cae en «Dios» y lo reemplaza G, que también cae ahí): no queda «[G]Gloria a [G]Dios».
+    const placed = placeChords(song, [seg(0, 7900, 7), seg(7900, 8100, 2), seg(8100, 12000, 7)], 12000);
+    expect(placed.get("c")).toEqual([{ line: 0, marks: [{ word: 0, chord: "G" }] }]);
+  });
 });
