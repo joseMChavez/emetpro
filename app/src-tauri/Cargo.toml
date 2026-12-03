@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.13.6"
+version = "0.13.7"
 description = "EmetPro: projection and live streaming for churches"
 authors = ["joseMChavez"]
 license = "GPL-3.0-only"
