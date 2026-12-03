@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::domain::{is_web_link, AudioTrack, Issue, Level, MediaSong, Mix, Stems};
+use super::domain::{is_web_link, AudioTrack, Issue, Level, MediaSong, Mix, Stems, MAX_PARTS};
 use super::separate::mixdown::{self, VoiceCompensation};
 use super::separate::runtime as separator;
 use super::{prepare, whisper, AUDIO_DIR};
@@ -481,40 +481,72 @@ const MIX_VERSION: &str = "1";
 /// Como mucho tantos tramos con la voz quitada por cantantes en vivo (uno por aparición de sección, de sobra).
 const MAX_GAPS: usize = 200;
 
+/// Una parte que la interfaz manda mezclar o medir: la de una pista separada («vocals», «drums»…) o la de una
+/// multipista (D-039). `voice`: es la voz principal (se quita donde canta alguien en vivo y su ausencia se compensa).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixSource {
+    pub id: String,
+    pub track: AudioTrack,
+    #[serde(default)]
+    pub voice: bool,
+}
+
+/// Las rutas de las partes, comprobando que son de la app y que no son demasiadas ni se repiten.
+fn source_paths(app: &AppHandle, parts: &[MixSource]) -> Result<Vec<PathBuf>, CommandError> {
+    let mut seen = std::collections::HashSet::new();
+    if parts.is_empty() || parts.len() > MAX_PARTS || parts.iter().any(|p| p.id.is_empty() || p.id.len() > 64 || !seen.insert(p.id.as_str())) {
+        return Err(CommandError::InvalidContent);
+    }
+    parts.iter().map(|p| app_track(app, &p.track.path)).collect()
+}
+
 /// La pista con la mezcla elegida (WAV en «pistas/mezclas»): se hace la primera vez y luego se reutiliza. Con todo
 /// normal y sin tramos no hace falta: suena la original. `gaps`: tramos [inicio, fin) en ms en que canta alguien en
-/// vivo; ahí la voz de la pista se quita (D-033).
+/// vivo; ahí la voz de la pista se quita (D-033). `voiceOffDb` y `voiceLowDb`: la compensación medida al separar o
+/// importar.
 #[tauri::command]
-pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix, gaps: Option<Vec<(u32, u32)>>) -> Result<String, CommandError> {
+pub async fn studio_mix(
+    app: AppHandle,
+    parts: Vec<MixSource>,
+    mix: Mix,
+    voice_off_db: f32,
+    voice_low_db: f32,
+    gaps: Option<Vec<(u32, u32)>>,
+) -> Result<String, CommandError> {
     let mut gaps: Vec<(u32, u32)> = gaps.unwrap_or_default().into_iter().filter(|(a, b)| a < b).collect();
-    if gaps.len() > MAX_GAPS {
+    if gaps.len() > MAX_GAPS || !voice_off_db.is_finite() || !voice_low_db.is_finite() {
         return Err(CommandError::InvalidContent);
     }
     gaps.sort_unstable();
-    if mix.vocals == Level::Off {
+    let paths = source_paths(&app, &parts)?;
+    let levels: Vec<Level> = parts.iter().map(|p| mix.level(&p.id)).collect();
+    let voice = parts.iter().zip(&levels).filter(|(p, _)| p.voice).map(|(_, l)| *l);
+    if voice.clone().count() > 0 && voice.clone().all(|l| l == Level::Off) {
         gaps.clear();
     }
-    if (mix.is_original() && gaps.is_empty()) || mix.is_silent() {
+    let original = levels.iter().all(|l| *l == Level::Normal);
+    if (original && gaps.is_empty()) || levels.iter().all(|l| *l == Level::Off) {
         return Err(CommandError::InvalidContent);
     }
-    let parts: Vec<PathBuf> = stems.tracks().iter().map(|t| app_track(&app, &t.path)).collect::<Result<_, _>>()?;
     let dir = audio_dir(&app)?.join(MIX_DIR);
     let mut hash = sha2::Sha256::new();
     hash.update(MIX_VERSION);
-    for (part, level) in parts.iter().zip(mix.levels()) {
-        hash.update(part.to_string_lossy().as_bytes());
-        hash.update([0, level as u8]);
+    for ((path, level), part) in paths.iter().zip(&levels).zip(&parts) {
+        hash.update(path.to_string_lossy().as_bytes());
+        hash.update([0, *level as u8, part.voice as u8]);
     }
-    hash.update(stems.voice_off_db.to_le_bytes());
-    hash.update(stems.voice_low_db.to_le_bytes());
+    hash.update(voice_off_db.to_le_bytes());
+    hash.update(voice_low_db.to_le_bytes());
     for (a, b) in &gaps {
         hash.update(a.to_le_bytes());
         hash.update(b.to_le_bytes());
     }
     let key = format!("{:x}", hash.finalize());
     let target = dir.join(format!("{}.wav", &key[..24]));
-    let compensation = VoiceCompensation { off_db: stems.voice_off_db, low_db: stems.voice_low_db };
+    let compensation = VoiceCompensation { off_db: voice_off_db.clamp(0.0, 12.0), low_db: voice_low_db.clamp(0.0, 12.0) };
     let out = target.clone();
+    let voices: Vec<bool> = parts.iter().map(|p| p.voice).collect();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
         if out.is_file() {
             // Recién usada: es de las que se quedan.
@@ -524,8 +556,9 @@ pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix, gaps: Option<Vec
             return Ok(());
         }
         std::fs::create_dir_all(&dir).map_err(internal)?;
-        let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
-        let audio = mixdown::render(paths, mix.levels(), compensation, &gaps).map_err(internal)?;
+        let sources: Vec<mixdown::PartMix> =
+            paths.iter().zip(&levels).zip(&voices).map(|((path, level), voice)| mixdown::PartMix { path, level: *level, voice: *voice }).collect();
+        let audio = mixdown::render(&sources, compensation, &gaps).map_err(internal)?;
         let part = dir.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
         mixdown::write_wav(&part, &audio).map_err(internal)?;
         std::fs::rename(&part, &out).map_err(internal)?;
@@ -537,35 +570,29 @@ pub async fn studio_mix(app: AppHandle, stems: Stems, mix: Mix, gaps: Option<Vec
     Ok(target.to_string_lossy().into_owned())
 }
 
-/// Cuándo suena cada parte (voz, batería, bajo y resto), en tramos [inicio, fin) en ms: para avisar al músico
-/// cuándo entra su parte (D-032). Se calcula leyendo las partes (un segundo) y se recuerda mientras la app sigue
-/// abierta.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StemActivity {
-    vocals: Vec<[u32; 2]>,
-    drums: Vec<[u32; 2]>,
-    bass: Vec<[u32; 2]>,
-    other: Vec<[u32; 2]>,
-}
+/// Cuándo suena cada parte, por su clave, en tramos [inicio, fin) en ms: para avisar al músico cuándo entra su parte
+/// (D-032). Se calcula leyendo las partes (un segundo) y se recuerda mientras la app sigue abierta.
+pub type StemActivity = std::collections::BTreeMap<String, Vec<[u32; 2]>>;
 
 static ACTIVITY: std::sync::Mutex<Vec<(String, StemActivity)>> = std::sync::Mutex::new(Vec::new());
 /// Las de las canciones de un culto.
 const ACTIVITY_KEEP: usize = 16;
 
 #[tauri::command]
-pub async fn studio_stem_activity(app: AppHandle, stems: Stems) -> Result<StemActivity, CommandError> {
-    let parts: Vec<PathBuf> = stems.tracks().iter().map(|t| app_track(&app, &t.path)).collect::<Result<_, _>>()?;
-    let key = parts.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+pub async fn studio_stem_activity(app: AppHandle, parts: Vec<MixSource>) -> Result<StemActivity, CommandError> {
+    let paths = source_paths(&app, &parts)?;
+    let ids: Vec<String> = parts.into_iter().map(|p| p.id).collect();
+    let key = ids.iter().zip(&paths).map(|(id, p)| format!("{id}={}", p.to_string_lossy())).collect::<Vec<_>>().join("\n");
     if let Some((_, found)) = ACTIVITY.lock().unwrap().iter().find(|(k, _)| *k == key) {
         return Ok(found.clone());
     }
     let activity = tauri::async_runtime::spawn_blocking(move || -> Result<StemActivity, CommandError> {
-        let read = |p: &PathBuf| -> Result<Vec<[u32; 2]>, CommandError> {
-            let part = super::separate::audio::decode(p).map_err(internal)?;
-            Ok(mixdown::activity(&part))
-        };
-        Ok(StemActivity { vocals: read(&parts[0])?, drums: read(&parts[1])?, bass: read(&parts[2])?, other: read(&parts[3])? })
+        let mut out = StemActivity::new();
+        for (id, path) in ids.into_iter().zip(&paths) {
+            let part = super::separate::audio::decode(path).map_err(internal)?;
+            out.insert(id, mixdown::activity(&part));
+        }
+        Ok(out)
     })
     .await
     .map_err(internal)??;
@@ -595,9 +622,12 @@ fn prune_mixes(dir: &Path, keep: usize) {
 /// Copia las partes a una carpeta que elige el usuario, como «Título - Voz.flac». Devuelve cuántas copió; None si
 /// se canceló.
 #[tauri::command]
-pub async fn studio_export_stems(app: AppHandle, stems: Stems, title: String, picker_title: String) -> Result<Option<usize>, CommandError> {
+pub async fn studio_export_stems(app: AppHandle, tracks: Vec<AudioTrack>, title: String, picker_title: String) -> Result<Option<usize>, CommandError> {
+    if tracks.is_empty() || tracks.len() > MAX_PARTS + 2 {
+        return Err(CommandError::InvalidContent);
+    }
     let parts: Vec<(PathBuf, String)> =
-        stems.tracks().iter().map(|t| Ok((app_track(&app, &t.path)?, t.name.clone()))).collect::<Result<_, CommandError>>()?;
+        tracks.iter().map(|t| Ok((app_track(&app, &t.path)?, t.name.clone()))).collect::<Result<_, CommandError>>()?;
     let request = picker::Request { title: picker_title, filter: None, mode: picker::Mode::Folder };
     let Some(folder) = picker::pick(&app, request).await.map_err(internal)?.and_then(|p| p.into_iter().next()) else {
         return Ok(None);

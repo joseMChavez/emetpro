@@ -20,9 +20,18 @@ pub type Stereo = [Vec<f32>; 2];
 /// La pista en estéreo a 44,1 kHz (un canal se duplica; de más de dos se toman los dos primeros).
 pub fn decode(path: &Path) -> Result<Stereo, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    decode_source(Box::new(file), path.extension().and_then(|e| e.to_str()))
+}
+
+/// Como `decode`, de un archivo ya leído (una pista dentro de un zip). `ext`: su extensión, para reconocer el formato.
+pub fn decode_bytes(bytes: Vec<u8>, ext: &str) -> Result<Stereo, String> {
+    decode_source(Box::new(std::io::Cursor::new(bytes)), Some(ext))
+}
+
+fn decode_source(source: Box<dyn symphonia::core::io::MediaSource>, ext: Option<&str>) -> Result<Stereo, String> {
+    let stream = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = ext {
         hint.with_extension(ext);
     }
     let mut format = symphonia::default::get_probe()

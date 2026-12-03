@@ -1,18 +1,22 @@
 // Avisos para el músico (D-032): con su parte quitada de la pista, cuándo le toca entrar y cuándo descansa. Puro,
-// para vitest. Los tramos salen de las partes separadas (studio_stem_activity).
-import type { StemPart } from "$lib/platform/types";
-import type { Instrument } from "$lib/features/remote/protocol";
+// para vitest. Los tramos salen de las partes de la pista (studio_stem_activity); qué partes son las suyas lo dice
+// `partsFor` (mix.ts).
 
 /** Desde cuántos segundos antes se cuenta hacia atrás la entrada. */
 export const COUNTDOWN_MS = 8000;
 /** Desde cuántos segundos antes se avisa que la parte termina. */
 export const ENDING_MS = 3000;
 
-/** La parte de la pista que corresponde a lo que toca (piano, teclado, guitarras y vientos van en «resto»). */
-export function partOf(instrument: Instrument | null | undefined): StemPart | null {
-  if (!instrument || instrument === "other") return null;
-  if (instrument === "drums" || instrument === "bass" || instrument === "vocals") return instrument;
-  return "other";
+/** Los tramos en que suena alguna de sus partes (dos guitarras eléctricas: cuando suena cualquiera), en orden. */
+export function mergeRuns(lists: [number, number][][]): [number, number][] {
+  const all = lists.flat().slice().sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const [start, end] of all) {
+    const last = out[out.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
 }
 
 export type Cue =

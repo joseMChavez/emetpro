@@ -155,7 +155,20 @@ pub fn pack_studio(song: &MediaSong, mut add: impl FnMut(&str, bool) -> Option<u
             song.stems = None;
         }
     }
-    if song.stems.is_none() {
+    // La multipista (D-039), igual: entera (partes, clic y guía) o nada.
+    if let Some(multitrack) = &mut song.multitrack {
+        let mut all = true;
+        for track in multitrack.tracks_mut() {
+            match add(&track.path, true) {
+                Some(n) => track.path = file_ref(n),
+                None => all = false,
+            }
+        }
+        if !all {
+            song.multitrack = None;
+        }
+    }
+    if song.part_ids().is_empty() {
         song.mix = None;
     }
     song.background = song.background.as_deref().and_then(|p| add(p, false)).map(file_ref);
@@ -198,7 +211,19 @@ pub fn unpack_studio(mut song: MediaSong, tracks: &HashMap<usize, String>, backg
             song.stems = None;
         }
     }
-    if song.stems.is_none() {
+    if let Some(multitrack) = &mut song.multitrack {
+        let mut all = true;
+        for track in multitrack.tracks_mut() {
+            match get(tracks, &track.path) {
+                Some(path) => track.path = path,
+                None => all = false,
+            }
+        }
+        if !all {
+            song.multitrack = None;
+        }
+    }
+    if song.part_ids().is_empty() {
         song.mix = None;
     }
     song.background = song.background.as_deref().and_then(|p| get(backgrounds, p));
@@ -220,6 +245,11 @@ pub fn same_studio_song(a: &MediaSong, b: &MediaSong) -> bool {
         }
         if let Some(stems) = &mut song.stems {
             for track in stems.tracks_mut() {
+                track.path.clear();
+            }
+        }
+        if let Some(multitrack) = &mut song.multitrack {
+            for track in multitrack.tracks_mut() {
                 track.path.clear();
             }
         }
@@ -337,6 +367,41 @@ mod tests {
             "order": [{"id": "e", "section": "c", "timing": {"startMs": 0, "slides": [{"slide": "a", "startMs": 0}]}}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn la_multipista_viaja_entera_o_no_viaja() {
+        let mut song = studio_song();
+        song.instrumental = None;
+        song.voiceless = false;
+        song.multitrack = Some(serde_json::from_value(serde_json::json!({
+            "parts": [
+                {"id": "p1", "kind": "piano", "label": "Piano", "track": {"path": "/casa/pistas/piano.flac", "name": "Piano", "durationMs": 1000}},
+                {"id": "p2", "kind": "drums", "label": "Drums", "track": {"path": "/casa/pistas/drums.flac", "name": "Drums", "durationMs": 1000}}
+            ],
+            "click": {"path": "/casa/pistas/click.flac", "name": "Click", "durationMs": 1000},
+            "voiceOffDb": 2.0
+        })).unwrap());
+        song.mix = Some(serde_json::from_value(serde_json::json!({"p1": "off"})).unwrap());
+        let mut files = Vec::new();
+        let packed = pack_studio(&song, |path, _| {
+            files.push(path.to_string());
+            Some(files.len() - 1)
+        });
+        let multitrack = packed.multitrack.as_ref().unwrap();
+        assert_eq!(multitrack.tracks().map(|t| t.path.as_str()).collect::<Vec<_>>(), ["@1", "@2", "@3"]);
+        assert!(packed.mix.is_some());
+        let tracks: HashMap<usize, String> = (0..4).map(|i| (i, format!("/iglesia/pistas/{i}.flac"))).collect();
+        let back = unpack_studio(packed.clone(), &tracks, &HashMap::new());
+        assert_eq!(back.multitrack.as_ref().unwrap().click.as_ref().unwrap().path, "/iglesia/pistas/3.flac");
+        assert!(same_studio_song(&song, &back));
+        // Sin el clic no viaja nada de la multipista, ni la mezcla: suena la pista completa.
+        let partial = pack_studio(&song, |path, _| (!path.contains("click")).then_some(0));
+        assert!(partial.multitrack.is_none() && partial.mix.is_none());
+        let mut lost = tracks.clone();
+        lost.remove(&2);
+        let back = unpack_studio(packed, &lost, &HashMap::new());
+        assert!(back.multitrack.is_none() && back.mix.is_none());
     }
 
     #[test]

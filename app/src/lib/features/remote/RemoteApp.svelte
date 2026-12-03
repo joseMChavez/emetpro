@@ -13,6 +13,7 @@
   import RemoteMusician from "./RemoteMusician.svelte";
   import { keyWithTone } from "$lib/features/studio/keylabel";
   import PhoneMixer from "./PhoneMixer.svelte";
+  import { STEM_PARTS } from "$lib/features/studio/mix";
   import { hiddenAt, sectionOf, summaries } from "$lib/features/plans/sections";
   import { folded, setFolded, toggleFold, unfold } from "$lib/features/plans/fold.svelte";
   import { applyMessage, applyOp, emptyBoard, type Board, type BoardOp } from "./board";
@@ -598,7 +599,7 @@
               {/if}
               {#if studio.mix}
                 <!-- Quitar o suavizar lo que se toca en vivo (D-031): igual que en la consola. -->
-                <PhoneMixer mix={studio.mix} mixing={studio.mixing} online={connection === "open"} {command} />
+                <PhoneMixer mix={studio.mix} parts={studio.parts ?? STEM_PARTS} mixing={studio.mixing} online={connection === "open"} {command} />
               {:else if studio.voiceless !== undefined && studio.voiceless !== null}
                 {@const voiceless = studio.voiceless}
                 <div class="studio-row voice" role="group" aria-label={t("separator.plays")}>

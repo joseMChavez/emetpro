@@ -3,25 +3,33 @@
   // y el remoto del músico.
   import { t } from "$lib/i18n/index.svelte";
   import type { Mix } from "$lib/platform/types";
-  import { isSilent, LEVELS, levelOf, PARTS, withLevel } from "$lib/features/studio/mix";
+  import { isSilent, LEVELS, levelOf, withLevel, type Part } from "$lib/features/studio/mix";
+  import { partName } from "$lib/features/studio/partname";
   import type { RemoteCommand } from "./protocol";
 
-  let { mix, mixing = false, online, command }: { mix: Mix; mixing?: boolean; online: boolean; command: (c: RemoteCommand) => void } = $props();
+  let {
+    mix,
+    parts,
+    mixing = false,
+    online,
+    command,
+  }: { mix: Mix; parts: Part[]; mixing?: boolean; online: boolean; command: (c: RemoteCommand) => void } = $props();
 </script>
 
 <div class="phone-mix" role="group" aria-label={t("mix.title")} aria-busy={mixing}>
-  {#each PARTS as part (part)}
-    {@const current = levelOf(mix, part)}
-    <div class="part" role="radiogroup" aria-label={t(`mix.part.${part}`)}>
-      <span class="muted">{t(`mix.part.${part}`)}</span>
+  {#each parts as part (part.id)}
+    {@const current = levelOf(mix, part.id)}
+    {@const name = partName(part)}
+    <div class="part" role="radiogroup" aria-label={name}>
+      <span class="muted">{name}</span>
       {#each LEVELS as level (level)}
         <button
           class="btn"
           role="radio"
           aria-checked={current === level}
           class:off={level === "off"}
-          disabled={!online || (current !== level && isSilent(withLevel(mix, part, level)))}
-          onclick={() => current !== level && command({ type: "trackMix", part, level })}>{t(`mix.level.${level}`)}</button
+          disabled={!online || (current !== level && isSilent(withLevel(mix, part.id, level), parts))}
+          onclick={() => current !== level && command({ type: "trackMix", part: part.id, level })}>{t(`mix.level.${level}`)}</button
         >
       {/each}
     </div>

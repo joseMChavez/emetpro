@@ -224,6 +224,10 @@ pub struct MediaSong {
     /// separadas antes de la 0.13.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stems: Option<Stems>,
+    /// Una multipista importada (D-039): cada instrumento en su propia pista, como los vende el estudio de la
+    /// canción. Con multipista, `audio` es la suma de sus partes y `stems` no se usa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multitrack: Option<Multitrack>,
     /// Cómo suena cada parte (si hay partes). None = todas normales: suena la pista original.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mix: Option<Mix>,
@@ -273,6 +277,74 @@ impl Stems {
     }
 }
 
+/// Qué suena en cada pista de una multipista (D-039). Los nombres coinciden con los instrumentos del remoto del
+/// músico (`remote::chat::Instrument`) donde hay uno; coros, percusión, sintetizadores y cuerdas no los toca nadie
+/// desde el remoto, pero se quitan o suavizan desde el mezclador.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PartKind {
+    Vocals,
+    Choir,
+    Drums,
+    Percussion,
+    Bass,
+    Piano,
+    Keys,
+    Synth,
+    AcousticGuitar,
+    ElectricGuitar,
+    Strings,
+    Winds,
+    Other,
+}
+
+/// Una pista de la multipista.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackPart {
+    /// Clave de la parte en la mezcla (`Mix`): única en la canción.
+    pub id: String,
+    pub kind: PartKind,
+    /// Cómo se llama en la multipista («EG 1», «Keys»), para distinguir dos del mismo tipo.
+    pub label: String,
+    pub track: AudioTrack,
+}
+
+/// Como mucho tantas partes en una multipista (las de las tiendas traen de 8 a 30).
+pub const MAX_PARTS: usize = 48;
+
+/// Una multipista importada (D-039). El clic y la guía hablada vienen aparte: nunca suenan en el templo.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Multitrack {
+    pub parts: Vec<TrackPart>,
+    /// El clic de la multipista: da el pulso exacto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<AudioTrack>,
+    /// La guía hablada («Verse 1, 2, 3, 4»).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<AudioTrack>,
+    /// Cuánto se sube la mezcla con la voz principal quitada o baja (como en `Stems`), medido al importar.
+    #[serde(default)]
+    pub voice_off_db: f32,
+    #[serde(default)]
+    pub voice_low_db: f32,
+}
+
+impl Multitrack {
+    pub fn tracks(&self) -> impl Iterator<Item = &AudioTrack> {
+        self.parts.iter().map(|p| &p.track).chain(self.click.iter()).chain(self.guide.iter())
+    }
+
+    /// Todas sus pistas: las partes, el clic y la guía.
+    pub fn tracks_mut(&mut self) -> impl Iterator<Item = &mut AudioTrack> {
+        self.parts.iter_mut().map(|p| &mut p.track).chain(self.click.iter_mut()).chain(self.guide.iter_mut())
+    }
+}
+
+/// Las claves de las partes de una pista separada (`Stems`), en su orden.
+pub const STEM_IDS: [&str; 4] = ["vocals", "drums", "bass", "other"];
+
 /// Cómo suena una parte. Tres niveles y no un deslizador: se cambia de un toque en el culto, también desde el
 /// teléfono, y cada combinación se puede guardar ya mezclada.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -299,27 +371,19 @@ impl Level {
 /// −9 dB.
 pub const LOW_GAIN: f32 = 0.355;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Mix {
-    pub vocals: Level,
-    pub drums: Level,
-    pub bass: Level,
-    pub other: Level,
-}
+/// Cómo suena cada parte, por su clave: las de `Stems` («vocals», «drums», «bass», «other») o los ids de una
+/// multipista. Una parte que no está suena normal; así se guarda (solo las que no son normales).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Mix(pub std::collections::BTreeMap<String, Level>);
 
 impl Mix {
-    /// En el orden de `Stems::tracks`.
-    pub fn levels(&self) -> [Level; 4] {
-        [self.vocals, self.drums, self.bass, self.other]
+    pub fn level(&self, part: &str) -> Level {
+        self.0.get(part).copied().unwrap_or_default()
     }
 
     pub fn is_original(&self) -> bool {
-        self.levels().iter().all(|l| *l == Level::Normal)
-    }
-
-    pub fn is_silent(&self) -> bool {
-        self.levels().iter().all(|l| *l == Level::Off)
+        self.0.values().all(|l| *l == Level::Normal)
     }
 }
 
@@ -367,6 +431,8 @@ pub enum IssueCode {
     StemsMissing,
     /// Todas las partes quitadas: no sonaría nada.
     SilentMix,
+    /// Una multipista sin partes, con demasiadas, con ids vacíos o repetidos, o con una pista vacía.
+    InvalidMultitrack,
     MissingId,
     DuplicateId,
     EmptyOrder,
@@ -553,6 +619,16 @@ impl MediaSong {
         out
     }
 
+    /// Las claves de las partes que se pueden mezclar: las de la multipista o las de la pista separada; ninguna si
+    /// no tiene partes.
+    pub fn part_ids(&self) -> Vec<&str> {
+        match (&self.multitrack, &self.stems) {
+            (Some(m), _) => m.parts.iter().map(|p| p.id.as_str()).collect(),
+            (None, Some(_)) => STEM_IDS.to_vec(),
+            (None, None) => Vec::new(),
+        }
+    }
+
     /// Todo lo que hay que revisar, errores y avisos. Sin errores, se puede guardar.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Issues::default();
@@ -566,11 +642,22 @@ impl MediaSong {
             if self.voiceless && self.instrumental.is_none() {
                 issues.add(IssueCode::InstrumentalMissing, Location::default());
             }
-            if self.mix.is_some_and(|m| !m.is_original()) && self.stems.is_none() {
+            let parts = self.part_ids();
+            if self.mix.as_ref().is_some_and(|m| !m.is_original()) && parts.is_empty() {
                 issues.add(IssueCode::StemsMissing, Location::default());
             }
-            if self.mix.is_some_and(|m| m.is_silent()) {
+            if self.mix.as_ref().is_some_and(|m| !parts.is_empty() && parts.iter().all(|p| m.level(p) == Level::Off)) {
                 issues.add(IssueCode::SilentMix, Location::default());
+            }
+            if let Some(multitrack) = &self.multitrack {
+                let mut seen = std::collections::HashSet::new();
+                let bad_id = |id: &str| id.is_empty() || id.len() > 64;
+                if multitrack.parts.is_empty()
+                    || multitrack.parts.len() > MAX_PARTS
+                    || multitrack.parts.iter().any(|p| bad_id(&p.id) || !seen.insert(p.id.as_str()) || p.track.duration_ms == 0)
+                {
+                    issues.add(IssueCode::InvalidMultitrack, Location::default());
+                }
             }
         }
         // En directo los tiempos no se usan: se conservan tal cual por si vuelve a la pista, y se revisan entonces.
@@ -847,6 +934,7 @@ mod tests {
             instrumental: None,
             voiceless: false,
             stems: None,
+            multitrack: None,
             mix: None,
             voices: vec![],
             beat: None,
@@ -1010,16 +1098,42 @@ mod tests {
         song.mix = Some(Mix::default());
         // Todo normal: suena la original, no hacen falta partes.
         assert_eq!(codes(&song), vec![]);
-        song.mix = Some(Mix { drums: Level::Off, ..Mix::default() });
+        let mix = |pairs: &[(&str, Level)]| Mix(pairs.iter().map(|(k, l)| (k.to_string(), *l)).collect());
+        song.mix = Some(mix(&[("drums", Level::Off)]));
         assert_eq!(codes(&song), vec![IssueCode::StemsMissing]);
         let track = |n: &str| AudioTrack { path: format!("/p/{n}.flac"), name: n.into(), duration_ms: 125_000 };
         song.stems = Some(Stems { vocals: track("voz"), drums: track("bateria"), bass: track("bajo"), other: track("resto"), voice_off_db: 0.0, voice_low_db: 0.0 });
         assert_eq!(codes(&song), vec![]);
-        song.mix = Some(Mix { vocals: Level::Off, drums: Level::Off, bass: Level::Off, other: Level::Off });
+        song.mix = Some(mix(&[("vocals", Level::Off), ("drums", Level::Off), ("bass", Level::Off), ("other", Level::Off)]));
         assert_eq!(codes(&song), vec![IssueCode::SilentMix]);
-        // Lo que guarda la interfaz: solo las partes que no son normales.
-        let mix: Mix = serde_json::from_str(r#"{"vocals":"low"}"#).unwrap();
-        assert_eq!(mix, Mix { vocals: Level::Low, ..Mix::default() });
+        // Lo que guarda la interfaz: solo las partes que no son normales (como antes de la 0.13.9).
+        let saved: Mix = serde_json::from_str(r#"{"vocals":"low"}"#).unwrap();
+        assert_eq!(saved, mix(&[("vocals", Level::Low)]));
+        assert_eq!(saved.level("drums"), Level::Normal);
+    }
+
+    #[test]
+    fn una_multipista_mezcla_por_sus_ids() {
+        let mut song = sample();
+        let track = |n: &str| AudioTrack { path: format!("/p/{n}.flac"), name: n.into(), duration_ms: 125_000 };
+        let part = |id: &str, kind: PartKind| TrackPart { id: id.into(), kind, label: id.into(), track: track(id) };
+        song.multitrack = Some(Multitrack {
+            parts: vec![part("p1", PartKind::Piano), part("p2", PartKind::Drums)],
+            click: Some(track("click")),
+            guide: None,
+            voice_off_db: 0.0,
+            voice_low_db: 0.0,
+        });
+        song.mix = Some(serde_json::from_str(r#"{"p1":"off"}"#).unwrap());
+        assert_eq!(codes(&song), vec![]);
+        assert_eq!(song.part_ids(), vec!["p1", "p2"]);
+        song.mix = Some(serde_json::from_str(r#"{"p1":"off","p2":"off"}"#).unwrap());
+        assert_eq!(codes(&song), vec![IssueCode::SilentMix]);
+        song.mix = None;
+        song.multitrack.as_mut().unwrap().parts.push(part("p1", PartKind::Bass));
+        assert_eq!(codes(&song), vec![IssueCode::InvalidMultitrack]);
+        // El clic y la guía viajan con las partes (transfer).
+        assert_eq!(song.multitrack.as_mut().unwrap().tracks_mut().count(), 4);
     }
 
     #[test]

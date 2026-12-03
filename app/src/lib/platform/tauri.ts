@@ -77,9 +77,14 @@ export const tauriPlatform: Platform = {
   onSeparatorProgress: (handler) => listen<SeparatorProgress>("separator-progress", (event) => handler(event.payload)),
   studioPrepare: (path, names, language, prompt, listenTo, separate) =>
     invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),
-  studioMix: (stems, mix, gaps) => invoke("plugin:studio|studio_mix", { stems, mix, gaps: gaps ?? null }),
-  studioExportStems: (stems, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { stems, title, pickerTitle }),
-  studioStemActivity: (stems) => invoke("plugin:studio|studio_stem_activity", { stems }),
+  studioMix: (parts, mix, voiceOffDb, voiceLowDb, gaps) =>
+    invoke("plugin:studio|studio_mix", { parts, mix, voiceOffDb, voiceLowDb, gaps: gaps ?? null }),
+  studioExportStems: (tracks, title, pickerTitle) => invoke("plugin:studio|studio_export_stems", { tracks, title, pickerTitle }),
+  studioStemActivity: (parts) => invoke("plugin:studio|studio_stem_activity", { parts }),
+  studioMultitrackPick: (folder, title, filterName) => invoke("plugin:studio|studio_multitrack_pick", { folder, title, filterName }),
+  studioMultitrackImport: (scan, choices, title) => invoke("plugin:studio|studio_multitrack_import", { scan, choices, title }),
+  studioMultitrackCancel: () => invoke("plugin:studio|studio_multitrack_cancel"),
+  onMultitrackProgress: (handler) => listen<{ done: number; total: number }>("multitrack-progress", (event) => handler(event.payload)),
   onPrepareProgress: (handler) => listen<PrepareProgress>("prepare-progress", (event) => handler(event.payload)),
   studioExport: (title, filterName, fileName, songIds) =>
     invoke("plugin:transfer|studio_export", { title, filterName, fileName, songIds }),

@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
-  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongBeat, type SongIssue, type SongSection, type StemPart, type Stems } from "$lib/platform";
+  import { platform, type AudioTrack, type Level, type MediaSong, type MusicalKey, type OutputContent, type PreparedTrack, type SectionKind, type SongBeat, type SongIssue, type SongSection, type Stems, type ImportedMultitrack } from "$lib/platform";
   import { saveStudioSong, songCredit } from "./library.svelte";
   import { onScreen } from "./live.svelte";
   import { player } from "./player.svelte";
@@ -18,9 +18,10 @@
   import { chordText, hasChords, parseChordText } from "./chordpro";
   import { keyFromValue, keyLabel, keyValue } from "./keylabel";
   import TrackAssistant from "./TrackAssistant.svelte";
+  import MultitrackImport from "./MultitrackImport.svelte";
   import VoiceRemover from "./VoiceRemover.svelte";
   import Mixer from "./Mixer.svelte";
-  import { compact, songMix, withLevel } from "./mix";
+  import { compact, compensationOf, exportTracks, hasParts, songMix, songParts, withLevel } from "./mix";
   import { mixPath } from "./mixer";
   import { alignSlides, applySync, heardWords, type PrepareChoice } from "./sync";
   import { heardLines, lyricsDraft } from "./whisper";
@@ -153,6 +154,7 @@
       song.instrumental = null;
       song.voiceless = false;
       song.stems = null;
+      song.multitrack = null;
       song.mix = null;
       mixMissing = false;
       // Pista nueva, tonalidad por saber: se escucha enseguida.
@@ -164,6 +166,31 @@
     } finally {
       picking = false;
     }
+  }
+
+  /**
+   * Una multipista importada (D-039): la pista completa pasa a ser la de la canción y cada instrumento, una parte
+   * del mezclador. Lo separado antes (con voz o sin voz, partes) era de la pista anterior.
+   */
+  async function useMultitrack(result: ImportedMultitrack, title: string) {
+    const duration = await player.load(result.audio.path);
+    if (duration === null) {
+      onerror({ key: "studio.trackError", params: { error: player.error ?? "" } });
+      return;
+    }
+    song.audio = { ...result.audio, durationMs: duration };
+    song.mode = "track";
+    song.instrumental = null;
+    song.voiceless = false;
+    song.stems = null;
+    song.multitrack = result.multitrack;
+    song.mix = null;
+    mixMissing = false;
+    voicelessMissing = false;
+    if (!song.title.trim()) song.title = title;
+    song.key = null;
+    changed();
+    detectTrackKey();
   }
 
   async function openReference() {
@@ -191,7 +218,7 @@
   /** Lo que tiene que sonar en el editor: la mezcla guardada (con partes), con o sin voz, o la original. */
   async function editorTrackPath(): Promise<string> {
     const audio = song.audio!;
-    if (song.stems && !mixMissing) {
+    if (hasParts(song) && !mixMissing) {
       try {
         return (await mixPath(song, songMix(song))) ?? audio.path;
       } catch {
@@ -213,7 +240,7 @@
     }
     let duration = await player.load(path);
     if (duration === null && path !== song.audio.path) {
-      if (song.stems) mixMissing = true;
+      if (hasParts(song)) mixMissing = true;
       else voicelessMissing = true;
       duration = await player.load(song.audio.path);
     }
@@ -405,6 +432,7 @@
     mixMissing = false;
     voicelessMissing = false;
     song.stems = stems;
+    song.multitrack = null;
     // Lo que se separó antes de la 0.13 (una sola versión sin voz) ya no hace falta.
     song.instrumental = null;
     song.voiceless = false;
@@ -414,7 +442,7 @@
   }
 
   /** Cambia la mezcla guardada de la canción; si suena en el editor, se oye enseguida en el mismo punto. */
-  async function setMix(part: StemPart, level: Level) {
+  async function setMix(part: string, level: Level) {
     song.mix = compact(withLevel(song.mix, part, level));
     changed();
     await playEditorMix();
@@ -431,8 +459,10 @@
     }
   }
 
+  /** Quita las partes (separadas o de la multipista): queda la pista completa. */
   async function dropStems() {
     song.stems = null;
+    song.multitrack = null;
     song.mix = null;
     mixMissing = false;
     changed();
@@ -442,10 +472,11 @@
   let exported = $state<number | null>(null);
 
   async function exportStems() {
-    if (!song.stems) return;
+    if (!hasParts(song)) return;
     exported = null;
     try {
-      exported = await platform.studioExportStems($state.snapshot(song.stems), song.title.trim() || "EmetPro", t("mix.exportTitle"));
+      const tracks = exportTracks($state.snapshot(song) as MediaSong);
+      exported = await platform.studioExportStems(tracks, song.title.trim() || "EmetPro", t("mix.exportTitle"));
     } catch (e) {
       onerror(toMessage(e));
     }
@@ -784,9 +815,10 @@
       {#if song.audio && song.mode === "live"}<span></span><p class="muted small">{t("studio.trackKept")}</p>{/if}
     </div>
     {#if picking}<p class="muted small" role="status">{t("studio.preparingTrack")}</p>{/if}
+    <MultitrackImport title={song.title} hasTrack={!!song.audio} disabled={liveBusy || picking} prepare={pauseForPrepare} onimported={useMultitrack} />
     {#if liveBusy}<p class="muted small">{t("studio.liveBusy")}</p>{/if}
     {#if song.audio}
-      <TrackAssistant audio={song.audio} title={song.title} {hasLyrics} hasStems={!!song.stems} disabled={liveBusy} prepare={pauseForPrepare} onprepared={usePrepared} />
+      <TrackAssistant audio={song.audio} title={song.title} {hasLyrics} hasStems={hasParts(song)} multitrack={!!song.multitrack} disabled={liveBusy} prepare={pauseForPrepare} onprepared={usePrepared} />
       {#if prepared}
         <div class="prepared" role="status">
           {#if prepared.lyrics}<p class="small">{t("prepare.lyricsDone")}</p>{/if}
@@ -875,21 +907,24 @@
         {#if beatState === "detected"}<p class="muted small" role="status">{t("beat.detected")}</p>{/if}
         {#if beatState === "failed"}<p class="small warn" role="status">{t("beat.failed")}</p>{/if}
       </section>
-      {#if song.stems || song.instrumental}
+      {#if hasParts(song) || song.instrumental}
       <section class="box">
       {#if voicelessMissing && song.instrumental}<p class="warn small" role="status">{t("separator.missingEditor")}</p>{/if}
-      {#if mixMissing && song.stems}<p class="warn small" role="status">{t("mix.missingEditor")}</p>{/if}
-      {#if song.stems}
-          <h3>{t("mix.title")}</h3>
-          {#if song.stems.voiceOffDb >= ALMOST_ONLY_VOICE_DB}
+      {#if mixMissing && hasParts(song)}<p class="warn small" role="status">{t(song.multitrack ? "multitrack.missingEditor" : "mix.missingEditor")}</p>{/if}
+      {#if hasParts(song)}
+          <h3>{t(song.multitrack ? "multitrack.mixTitle" : "mix.title")}</h3>
+          {#if !song.multitrack && compensationOf(song).offDb >= ALMOST_ONLY_VOICE_DB}
             <!-- Sin la voz casi no queda música: suele ser una pista que ya era solo voz (o una parte ya separada). -->
             <p class="warn small" role="status">{t("mix.onlyVoice")}</p>
           {/if}
-          <Mixer mix={song.mix ?? null} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
-          <p class="muted small">{t("mix.hint")}</p>
+          <Mixer mix={song.mix ?? null} parts={songParts(song)} disabled={liveBusy || mixMissing} busy={mixBusy} onchange={setMix} />
+          <p class="muted small">{t(song.multitrack ? "multitrack.mixHint" : "mix.hint")}</p>
+          {#if song.multitrack && (song.multitrack.click || song.multitrack.guide)}
+            <p class="muted small">{t("multitrack.kept", { tracks: [song.multitrack.click && t("multitrack.roleName.click"), song.multitrack.guide && t("multitrack.roleName.guide")].filter(Boolean).join(" · ") })}</p>
+          {/if}
           <div class="mix-actions">
             <button type="button" class="btn ghost small-btn" onclick={exportStems} disabled={liveBusy || mixMissing}>{t("mix.export")}</button>
-            <button type="button" class="btn ghost small-btn" onclick={dropStems} disabled={liveBusy}>{t("mix.remove")}</button>
+            <button type="button" class="btn ghost small-btn" onclick={dropStems} disabled={liveBusy}>{t(song.multitrack ? "multitrack.remove" : "mix.remove")}</button>
             {#if exported !== null}<span class="muted small" role="status">{t("mix.exported", { n: exported })}</span>{/if}
           </div>
       {:else if song.instrumental}

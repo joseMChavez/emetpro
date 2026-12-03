@@ -23,7 +23,6 @@
   import type { RemoteCommand } from "$lib/features/remote/protocol";
   import ChatPanel from "$lib/features/remote/ChatPanel.svelte";
   import { acknowledge, answerText, bandInstruments, bandVoices, chat as chatState, closeNote, decideClaim, gone, incoming, keepWaiting, personName, phrases as chatPhrases, releaseMusician, watchChat } from "$lib/features/remote/chat.svelte";
-  import { bandMix } from "$lib/features/studio/mix";
   import { layerKey } from "$lib/features/remote/board";
   import { sheetNumber, strokesOf, watchBoard } from "$lib/features/remote/board.svelte";
   import { openPlan } from "$lib/features/plans/plans.svelte";
@@ -38,7 +37,8 @@
   import StudioSections from "$lib/features/studio/StudioSections.svelte";
   import StudioMix from "$lib/features/studio/StudioMix.svelte";
   import ToneControl from "$lib/features/studio/ToneControl.svelte";
-  import { changedParts, sameMix, songMix } from "$lib/features/studio/mix";
+  import { changedParts, sameMix, songMix, songParts } from "$lib/features/studio/mix";
+  import { partName } from "$lib/features/studio/partname";
   import Fold from "$lib/core/Fold.svelte";
   import { workspace } from "$lib/core/workspace.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
@@ -466,7 +466,7 @@
   // Lo que toca la banda en vivo se quita (o suaviza) de la pista en todas las canciones (D-032); la voz, solo donde
   // cantan los presentes si en el ensayo se preparó quién canta (D-033).
   $effect(() => {
-    const band = bandMix(bandInstruments());
+    const band = bandInstruments();
     const voices = bandVoices();
     untrack(() => setBand(band, voices));
   });
@@ -557,8 +557,8 @@
   let toneChanged = $derived(studioOnScreen.song !== null && studioPlayer.transpose !== (studioOnScreen.song.transpose ?? 0));
   let mixText = $derived.by(() => {
     if (!studioCanMix()) return studioOnScreen.voiceless ? t("separator.withoutVoice") : t("separator.withVoice");
-    const { off, low } = changedParts(studioOnScreen.mix);
-    const parts = (list: typeof off) => list.map((p) => t(`mix.part.${p}`).toLowerCase()).join(", ");
+    const { off, low } = changedParts(studioOnScreen.mix, songParts(studioOnScreen.song));
+    const parts = (list: typeof off) => list.map((p) => (p.label ?? partName(p).toLowerCase())).join(", ");
     const out: string[] = [];
     if (off.length) out.push(t("mix.summary.off", { parts: parts(off) }));
     if (low.length) out.push(t("mix.summary.low", { parts: parts(low) }));

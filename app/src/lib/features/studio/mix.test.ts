@@ -1,6 +1,50 @@
 import { describe, expect, it } from "vitest";
 import type { MediaSong } from "$lib/platform/types";
-import { bandMix, changedParts, compact, isOriginal, isSilent, levelOf, rebanded, sameMix, songMix, voiceToggled, withBand, withLevel } from "./mix";
+import {
+  bandMix,
+  changedParts,
+  compact,
+  exportTracks,
+  isOriginal,
+  isSilent,
+  levelOf,
+  mixSources,
+  partsFor,
+  rebanded,
+  sameMix,
+  songMix,
+  songParts,
+  STEM_PARTS,
+  voiceLevel,
+  voiceToggled,
+  withBand,
+  withLevel,
+  type Part,
+} from "./mix";
+
+const track = (name: string) => ({ path: `/p/${name}.flac`, name, durationMs: 1000 });
+
+/** Una multipista como las de las tiendas: dos eléctricas, piano, batería, coros y voz. */
+const multitrack: Part[] = [
+  { id: "p1", kind: "drums", label: "Drums" },
+  { id: "p2", kind: "piano", label: "Piano" },
+  { id: "p3", kind: "electricGuitar", label: "EG 1" },
+  { id: "p4", kind: "electricGuitar", label: "EG 2" },
+  { id: "p5", kind: "choir", label: "BGVs" },
+  { id: "p6", kind: "vocals", label: "Lead" },
+];
+
+const multitrackSong = {
+  stems: null,
+  multitrack: {
+    parts: multitrack.map((p) => ({ id: p.id, kind: p.kind, label: p.label, track: track(p.label ?? p.id) })),
+    click: track("Click"),
+    guide: null,
+    voiceOffDb: 3,
+    voiceLowDb: 1,
+  },
+  mix: { p2: "off" },
+} as unknown as MediaSong;
 
 describe("mezcla de las partes", () => {
   it("sin nada guardado, todo normal", () => {
@@ -18,16 +62,28 @@ describe("mezcla de las partes", () => {
   });
 
   it("todo quitado no suena", () => {
-    expect(isSilent({ vocals: "off", drums: "off", bass: "off", other: "off" })).toBe(true);
-    expect(isSilent({ vocals: "off", drums: "off", bass: "off", other: "low" })).toBe(false);
+    expect(isSilent({ vocals: "off", drums: "off", bass: "off", other: "off" }, STEM_PARTS)).toBe(true);
+    expect(isSilent({ vocals: "off", drums: "off", bass: "off", other: "low" }, STEM_PARTS)).toBe(false);
+    expect(isSilent({ vocals: "off", drums: "off", bass: "off", other: "off" }, multitrack)).toBe(false);
   });
 
   it("cambiar la voz deja lo demás", () => {
-    expect(voiceToggled({ drums: "off" })).toEqual({ vocals: "off", drums: "off" });
-    expect(voiceToggled({ vocals: "off", drums: "off" })).toEqual({ drums: "off" });
+    expect(voiceToggled({ drums: "off" }, STEM_PARTS)).toEqual({ vocals: "off", drums: "off" });
+    expect(voiceToggled({ vocals: "off", drums: "off" }, STEM_PARTS)).toEqual({ drums: "off" });
     // Con la voz baja, el cambio rápido es a sin voz.
-    expect(voiceToggled({ vocals: "low" })).toEqual({ vocals: "off" });
+    expect(voiceToggled({ vocals: "low" }, STEM_PARTS)).toEqual({ vocals: "off" });
     expect(sameMix({}, { other: "normal" })).toBe(true);
+    expect(sameMix({ p1: "off" }, { p1: "off", p2: "normal" })).toBe(true);
+    expect(sameMix({ p1: "off" }, {})).toBe(false);
+  });
+
+  it("la voz de una multipista son sus pistas de voz principal, no los coros", () => {
+    expect(voiceLevel({}, multitrack)).toBe("normal");
+    expect(voiceToggled({ p1: "off" }, multitrack)).toEqual({ p1: "off", p6: "off" });
+    // Sin pista de voz (muchas multipistas no la traen): no hay voz que quitar.
+    const noVoice = multitrack.filter((p) => p.kind !== "vocals");
+    expect(voiceLevel({}, noVoice)).toBeNull();
+    expect(voiceToggled({ p1: "off" }, noVoice)).toEqual({ p1: "off" });
   });
 
   it("solo hay mezcla con partes", () => {
@@ -36,16 +92,35 @@ describe("mezcla de las partes", () => {
     const separated = { ...song, stems: {} } as unknown as MediaSong;
     expect(songMix(separated)).toEqual({ drums: "off" });
     expect(songMix({ ...separated, mix: null })).toEqual({});
+    expect(songMix(multitrackSong)).toEqual({ p2: "off" });
+  });
+
+  it("las partes de una multipista, con su voz y sus pistas", () => {
+    expect(songParts(multitrackSong).map((p) => p.label)).toEqual(["Drums", "Piano", "EG 1", "EG 2", "BGVs", "Lead"]);
+    expect(mixSources(multitrackSong).filter((s) => s.voice).map((s) => s.id)).toEqual(["p6"]);
+    // Se exportan también el clic y la guía.
+    expect(exportTracks(multitrackSong).map((t) => t.name)).toEqual(["Drums", "Piano", "EG 1", "EG 2", "BGVs", "Lead", "Click"]);
   });
 });
 
 describe("la banda en vivo", () => {
-  it("cada instrumento quita o suaviza su parte", () => {
-    expect(bandMix([])).toEqual({});
-    expect(bandMix(["drums", null, "vocals"])).toEqual({ drums: "off", vocals: "off" });
+  it("con una pista separada, cada instrumento quita o suaviza su parte", () => {
+    expect(bandMix([], STEM_PARTS)).toEqual({});
+    expect(bandMix(["drums", null, "vocals"], STEM_PARTS)).toEqual({ drums: "off", vocals: "off" });
     // Piano y guitarra van en «resto» con todo lo demás: se suaviza, no se quita.
-    expect(bandMix(["piano", "electricGuitar"])).toEqual({ other: "low" });
-    expect(bandMix(["other"])).toEqual({});
+    expect(bandMix(["piano", "electricGuitar"], STEM_PARTS)).toEqual({ other: "low" });
+    expect(bandMix(["other"], STEM_PARTS)).toEqual({});
+    expect(partsFor("piano", STEM_PARTS)).toEqual({ ids: ["other"], exact: false });
+  });
+
+  it("con una multipista, cada uno quita exactamente lo suyo", () => {
+    // El pianista quita solo el piano; el guitarrista, las dos eléctricas.
+    expect(bandMix(["piano"], multitrack)).toEqual({ p2: "off" });
+    expect(bandMix(["electricGuitar", "drums"], multitrack)).toEqual({ p3: "off", p4: "off", p1: "off" });
+    // Lo que la multipista no trae no toca nada (ni los coros por un cantante).
+    expect(bandMix(["bass", "keys"], multitrack)).toEqual({});
+    expect(bandMix(["vocals"], multitrack)).toEqual({ p6: "off" });
+    expect(partsFor("electricGuitar", multitrack)).toEqual({ ids: ["p3", "p4"], exact: true });
   });
 
   it("encima de la mezcla de la canción", () => {
@@ -65,7 +140,9 @@ describe("la banda en vivo", () => {
 
 describe("resumen de la mezcla", () => {
   it("dice qué está quitado y qué suave, en orden", () => {
-    expect(changedParts({ other: "low", vocals: "off", drums: "off" })).toEqual({ off: ["vocals", "drums"], low: ["other"] });
-    expect(changedParts(null)).toEqual({ off: [], low: [] });
+    const ids = (parts: Part[]) => parts.map((p) => p.id);
+    const changed = changedParts({ other: "low", vocals: "off", drums: "off" }, STEM_PARTS);
+    expect({ off: ids(changed.off), low: ids(changed.low) }).toEqual({ off: ["vocals", "drums"], low: ["other"] });
+    expect(changedParts(null, STEM_PARTS)).toEqual({ off: [], low: [] });
   });
 });

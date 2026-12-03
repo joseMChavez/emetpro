@@ -54,6 +54,14 @@ pub enum CommandError {
     SeparatorMissing,
     SeparatorDownload { message: String },
     SeparateFailed { reason: String },
+    /// En lo elegido no hay ninguna pista de audio que se pueda leer (D-039).
+    MultitrackEmpty,
+    /// Más archivos de audio de los que puede tener una multipista.
+    MultitrackTooMany { max: usize },
+    /// Ya se está importando otra multipista.
+    MultitrackBusy,
+    MultitrackCanceled,
+    MultitrackFailed { reason: String },
     /// No se pudo leer la pista para prepararla.
     PrepareFailed { reason: String },
     /// No se pudo leer o escribir la base de datos local.

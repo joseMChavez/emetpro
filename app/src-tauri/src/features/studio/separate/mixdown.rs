@@ -9,9 +9,9 @@ use super::demucs::{self, Stems};
 use crate::features::studio::domain::{Level, LOW_GAIN};
 
 /// Como mucho se sube esto al quitar o bajar la voz (como `audio::match_loudness`).
-const MAX_BOOST_DB: f64 = 12.0;
+pub const MAX_BOOST_DB: f64 = 12.0;
 /// Nunca más que esto del máximo: la mezcla no satura.
-const PEAK: f32 = 0.97;
+pub const PEAK: f32 = 0.97;
 
 /// Cuánto subir la mezcla (dB) con la voz quitada y con la voz baja, para que suene tan fuerte como la original.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,22 +55,48 @@ pub type Gap = (u32, u32);
 /// Cuánto tarda la voz de la pista en irse o volver en el borde de un tramo: sin cortes bruscos.
 const GAP_RAMP_MS: u64 = 150;
 
-/// Suma las partes (voz, batería, bajo y resto) con su nivel, sube lo que haga falta si la voz está quitada o baja,
-/// y limita los picos por debajo del máximo. Las partes calladas ni se leen. En los tramos de `gaps` (alguien canta
-/// en vivo) la voz de la pista se quita y se compensa como si estuviera quitada; fuera de ellos suena con su nivel.
-pub fn render(parts: [&Path; 4], levels: [Level; 4], compensation: VoiceCompensation, gaps: &[Gap]) -> Result<Stereo, String> {
-    let voice = levels[0];
+/// Una parte que entra en la mezcla: su archivo, cómo suena y si es la voz principal (la que se quita donde canta
+/// alguien en vivo y cuya ausencia se compensa).
+#[derive(Clone, Copy, Debug)]
+pub struct PartMix<'a> {
+    pub path: &'a Path,
+    pub level: Level,
+    pub voice: bool,
+}
+
+/// Las cuatro partes de una pista separada (voz, batería, bajo y resto) con su nivel.
+#[cfg(test)]
+pub fn stem_parts<'a>(paths: [&'a Path; 4], levels: [Level; 4]) -> Vec<PartMix<'a>> {
+    paths.into_iter().zip(levels).enumerate().map(|(i, (path, level))| PartMix { path, level, voice: i == 0 }).collect()
+}
+
+/// Cómo suena la voz principal: la más fuerte de sus partes (una multipista puede traer varias); normal si no hay.
+pub fn voice_level(parts: &[PartMix]) -> Level {
+    let rank = |l: Level| match l {
+        Level::Off => 0,
+        Level::Low => 1,
+        Level::Normal => 2,
+    };
+    parts.iter().filter(|p| p.voice).map(|p| p.level).max_by_key(|l| rank(*l)).unwrap_or(Level::Normal)
+}
+
+/// Suma las partes con su nivel, sube lo que haga falta si la voz está quitada o baja, y limita los picos por debajo
+/// del máximo. Las partes calladas ni se leen, y se lee una a la vez (una multipista trae hasta 48). En los tramos
+/// de `gaps` (alguien canta en vivo) la voz de la pista se quita y se compensa como si estuviera quitada; fuera de
+/// ellos suena con su nivel.
+pub fn render(parts: &[PartMix], compensation: VoiceCompensation, gaps: &[Gap]) -> Result<Stereo, String> {
+    let voice = voice_level(parts);
     let gaps: &[Gap] = if voice == Level::Off { &[] } else { gaps };
     let mut out: Stereo = [Vec::new(), Vec::new()];
     let mut shape: Option<Vec<f32>> = None;
-    for (i, (path, level)) in parts.into_iter().zip(levels).enumerate() {
-        let gain = level.gain();
+    for part_mix in parts {
+        let gain = part_mix.level.gain();
         if gain == 0.0 {
             continue;
         }
-        let part = audio::decode(path)?;
-        if i == 0 && !gaps.is_empty() {
-            let env = envelope(gaps, part[0].len().max(part[1].len()));
+        let part = audio::decode(part_mix.path)?;
+        if part_mix.voice && !gaps.is_empty() {
+            let env = shape.take().unwrap_or_else(|| envelope(gaps, part[0].len().max(part[1].len())));
             add_shaped(&mut out, &part, gain, &env);
             shape = Some(env);
         } else {
@@ -148,7 +174,7 @@ const RELEASE: f32 = 1.0 / (audio::RATE as f32 * 0.08);
 /// Limitador con anticipación: solo baja lo que pasaría de `ceiling`, alrededor de cada pico, y vuelve poco a poco.
 /// Bajar toda la canción por un solo golpe la dejaba varios dB más baja (medido: 3,5 dB menos en una pista muy
 /// masterizada). Garantiza el techo: en cada pico la ganancia es la mínima de una ventana que lo contiene.
-fn limit(audio: &mut Stereo, ceiling: f32) {
+pub fn limit(audio: &mut Stereo, ceiling: f32) {
     let frames = audio[0].len().min(audio[1].len());
     if frames == 0 {
         return;
@@ -325,17 +351,17 @@ mod tests {
             })
             .collect();
         let paths = [parts[0].as_path(), parts[1].as_path(), parts[2].as_path(), parts[3].as_path()];
-        let all = render(paths, [Level::Normal; 4], VoiceCompensation::default(), &[]).unwrap();
-        let no_drums = render(paths, [Level::Normal, Level::Off, Level::Normal, Level::Normal], VoiceCompensation::default(), &[]).unwrap();
+        let all = render(&stem_parts(paths, [Level::Normal; 4]), VoiceCompensation::default(), &[]).unwrap();
+        let no_drums = render(&stem_parts(paths, [Level::Normal, Level::Off, Level::Normal, Level::Normal]), VoiceCompensation::default(), &[]).unwrap();
         // Cuatro tonos iguales sin correlación: quitar uno deja 3/4 de la energía.
         let ratio = (rms(&no_drums) / rms(&all)).powi(2);
         assert!((ratio - 0.75).abs() < 0.02, "energía {ratio}");
         // Bajo es −9 dB de esa parte.
-        let low = render(paths, [Level::Off, Level::Low, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
-        let only = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
+        let low = render(&stem_parts(paths, [Level::Off, Level::Low, Level::Off, Level::Off]), VoiceCompensation::default(), &[]).unwrap();
+        let only = render(&stem_parts(paths, [Level::Off, Level::Normal, Level::Off, Level::Off]), VoiceCompensation::default(), &[]).unwrap();
         assert!((20.0 * (rms(&low) / rms(&only)).log10() + 9.0).abs() < 0.1);
         // Todo quitado no es una mezcla.
-        assert!(render(paths, [Level::Off; 4], VoiceCompensation::default(), &[]).is_err());
+        assert!(render(&stem_parts(paths, [Level::Off; 4]), VoiceCompensation::default(), &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -348,15 +374,15 @@ mod tests {
         audio::write_flac(&quiet, &tone(330.0, 0.1, 1.0)).unwrap();
         let paths = [loud.as_path(), quiet.as_path(), quiet.as_path(), quiet.as_path()];
         let boost = VoiceCompensation { off_db: 6.0, low_db: 3.0 };
-        let plain = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], VoiceCompensation::default(), &[]).unwrap();
-        let boosted = render(paths, [Level::Off, Level::Normal, Level::Off, Level::Off], boost, &[]).unwrap();
+        let plain = render(&stem_parts(paths, [Level::Off, Level::Normal, Level::Off, Level::Off]), VoiceCompensation::default(), &[]).unwrap();
+        let boosted = render(&stem_parts(paths, [Level::Off, Level::Normal, Level::Off, Level::Off]), boost, &[]).unwrap();
         assert!((20.0 * (rms(&boosted) / rms(&plain)).log10() - 6.0).abs() < 0.1);
         // Con +12 dB la suma pasaría del máximo: se queda en el 97 %.
-        let capped = render(paths, [Level::Off, Level::Normal, Level::Normal, Level::Normal], VoiceCompensation { off_db: 12.0, low_db: 0.0 }, &[]).unwrap();
+        let capped = render(&stem_parts(paths, [Level::Off, Level::Normal, Level::Normal, Level::Normal]), VoiceCompensation { off_db: 12.0, low_db: 0.0 }, &[]).unwrap();
         let peak = capped.iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
         assert!(peak <= PEAK + 1e-4 && peak > 0.9, "pico {peak}");
         // Con voz normal no se compensa nada.
-        let voice = render(paths, [Level::Normal, Level::Off, Level::Off, Level::Off], boost, &[]).unwrap();
+        let voice = render(&stem_parts(paths, [Level::Normal, Level::Off, Level::Off, Level::Off]), boost, &[]).unwrap();
         assert!((rms(&voice) - 0.6 / 2f32.sqrt()).abs() < 0.01);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -371,7 +397,7 @@ mod tests {
         let paths = [voice.as_path(), rest.as_path(), rest.as_path(), rest.as_path()];
         let levels = [Level::Normal, Level::Off, Level::Off, Level::Normal];
         let boost = VoiceCompensation { off_db: 6.0, low_db: 3.0 };
-        let mixed = render(paths, levels, boost, &[(1000, 2000)]).unwrap();
+        let mixed = render(&stem_parts(paths, levels), boost, &[(1000, 2000)]).unwrap();
         let rms_in = |from: f32, to: f32| {
             let (a, b) = ((from * audio::RATE as f32) as usize, (to * audio::RATE as f32) as usize);
             (mixed[0][a..b].iter().map(|v| v * v).sum::<f32>() / (b - a) as f32).sqrt()
@@ -384,8 +410,8 @@ mod tests {
         let inside = rms_in(1.05, 1.95);
         assert!((20.0 * (inside / only_rest).log10() - 6.0).abs() < 0.2, "dentro {inside}");
         // Con la voz ya quitada, los tramos no cambian nada.
-        let off = render(paths, [Level::Off, Level::Off, Level::Off, Level::Normal], boost, &[(1000, 2000)]).unwrap();
-        let plain = render(paths, [Level::Off, Level::Off, Level::Off, Level::Normal], boost, &[]).unwrap();
+        let off = render(&stem_parts(paths, [Level::Off, Level::Off, Level::Off, Level::Normal]), boost, &[(1000, 2000)]).unwrap();
+        let plain = render(&stem_parts(paths, [Level::Off, Level::Off, Level::Off, Level::Normal]), boost, &[]).unwrap();
         assert_eq!(off, plain);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -396,7 +422,7 @@ mod tests {
     #[test]
     #[ignore]
     fn separa_y_mezcla_de_verdad() {
-        use crate::features::studio::domain::Mix;
+        use crate::features::studio::domain::{Mix, STEM_IDS};
         use crate::features::studio::prepare;
         let var = |n: &str| std::path::PathBuf::from(std::env::var(n).unwrap());
         let out = var("EMETPRO_OUT");
@@ -429,18 +455,18 @@ mod tests {
             println!("{name} suena ({:?}): {}", t.elapsed(), text.join(", "));
         }
         let mixes = [
-            ("sin-voz", Mix { vocals: Level::Off, ..Mix::default() }),
-            ("voz-suave", Mix { vocals: Level::Low, ..Mix::default() }),
-            ("sin-bateria", Mix { drums: Level::Off, ..Mix::default() }),
-            ("sin-bajo", Mix { bass: Level::Off, ..Mix::default() }),
-            ("sin-resto", Mix { other: Level::Off, ..Mix::default() }),
+            ("sin-voz", Mix([("vocals".to_string(), Level::Off)].into())),
+            ("voz-suave", Mix([("vocals".to_string(), Level::Low)].into())),
+            ("sin-bateria", Mix([("drums".to_string(), Level::Off)].into())),
+            ("sin-bajo", Mix([("bass".to_string(), Level::Off)].into())),
+            ("sin-resto", Mix([("other".to_string(), Level::Off)].into())),
         ];
         let original = audio::decode(&var("EMETPRO_TRACK")).unwrap();
         let reference = audio::loudness(&original).unwrap();
         for (name, mix) in mixes {
             let t = std::time::Instant::now();
             let paths = [names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()];
-            let audio = render(paths, mix.levels(), compensation, &[]).unwrap();
+            let audio = render(&stem_parts(paths, STEM_IDS.map(|id| mix.level(id))), compensation, &[]).unwrap();
             let render_time = t.elapsed();
             let target = out.join(format!("{name}.wav"));
             write_wav(&target, &audio).unwrap();

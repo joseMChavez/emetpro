@@ -2,7 +2,8 @@
 // Este archivo no importa nada de Tauri: lo usa también la página del teléfono, que corre en un navegador.
 import type { BoardMessage } from "./board";
 import type { MarkColor, MarkPart, MarkStyle } from "$lib/features/marks/marks";
-import type { Level, Mix, MusicalKey, StemActivity, StemPart } from "$lib/platform/types";
+import type { Level, Mix, MusicalKey, StemActivity } from "$lib/platform/types";
+import type { Part } from "$lib/features/studio/mix";
 
 /** Órdenes del teléfono. Deben coincidir con `domain::Command` del backend. */
 export type RemoteCommand =
@@ -37,7 +38,7 @@ export type RemoteCommand =
   | { type: "trackTone"; semitones: number }
   | { type: "trackVoice"; voiceless: boolean }
   /** Cómo suena una parte de la pista (si la canción tiene partes, D-031). */
-  | { type: "trackMix"; part: StemPart; level: Level };
+  | { type: "trackMix"; part: string; level: Level };
 
 /** Algo que se puede volver a poner en pantalla desde el teléfono: lo preparado en la consola o lo reciente. */
 export interface RemoteItem {
@@ -129,6 +130,8 @@ export interface RemoteStudio {
   voiceless?: boolean | null;
   /** Cómo suena cada parte, si la canción tiene partes (D-031); null si no. Con partes, reemplaza a `voiceless`. */
   mix?: Mix | null;
+  /** Las partes de la canción, en orden (D-039); sin él (una consola anterior), las cuatro de una pista separada. */
+  parts?: Part[] | null;
   /** Preparando la mezcla pedida. */
   mixing?: boolean;
   /** La sección que viene después de la que está en pantalla (para el músico); null si es la última. */

@@ -18,6 +18,7 @@ import { player as studioPlayer } from "$lib/features/studio/player.svelte";
 import { sectionName } from "$lib/features/studio/names";
 import { songVoices } from "$lib/features/studio/voices";
 import { chordsFor } from "$lib/features/studio/chordchart";
+import { songParts } from "$lib/features/studio/mix";
 import type { MediaSong } from "$lib/platform";
 import type { RemoteChords } from "./protocol";
 import { layerKey } from "./board";
@@ -301,6 +302,7 @@ function studioOf(): RemoteStudio | null {
     key: song.key ?? null,
     voiceless: !studioOnScreen.mix && song.instrumental ? studioOnScreen.voiceless : null,
     mix: studioCanMix() ? studioOnScreen.mix : null,
+    parts: studioCanMix() ? songParts(song) : null,
     mixing: studioOnScreen.mixing,
     next: next ? sectionName(song, next) : null,
     ms,

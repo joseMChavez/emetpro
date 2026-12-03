@@ -3,6 +3,7 @@
 mod commands;
 pub mod domain;
 pub mod repo;
+pub mod multitrack;
 pub mod prepare;
 pub mod separate;
 pub mod whisper;
@@ -77,6 +78,9 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::studio_mix,
             commands::studio_export_stems,
             commands::studio_stem_activity,
+            multitrack::studio_multitrack_pick,
+            multitrack::studio_multitrack_import,
+            multitrack::studio_multitrack_cancel,
         ])
         .build()
 }

@@ -7,7 +7,8 @@
   import { INSTRUMENTS, UNIQUE_INSTRUMENTS, type Instrument, type PhoneChat, type PhoneMessage, type RemoteCommand, type RemoteStatus } from "./protocol";
   import PhoneMixer from "./PhoneMixer.svelte";
   import { onMount } from "svelte";
-  import { clock, cueAt, partOf } from "$lib/features/studio/cues";
+  import { clock, cueAt, mergeRuns } from "$lib/features/studio/cues";
+  import { partsFor, STEM_PARTS, voiceParts } from "$lib/features/studio/mix";
   import { ALL, FIXED_ROLES, fitToVoice, isFixed } from "$lib/features/studio/voices";
   import { chordAt } from "$lib/features/studio/chordchart";
   import { displayChord, type ChordNotation } from "$lib/features/studio/chordpro";
@@ -173,7 +174,9 @@
     return () => clearInterval(timer);
   });
   let position = $derived(anchor.ms + (anchor.playing ? now - anchor.at : 0));
-  let part = $derived(partOf(chat?.instrument));
+  /** Las partes de la pista que toca (con una consola anterior, las cuatro de una pista separada). */
+  let mine = $derived(partsFor(chat?.instrument, status?.studio?.parts ?? STEM_PARTS));
+  let singing = $derived(chat?.instrument === "vocals");
   /** Quién canta cuándo, si se preparó en el ensayo (D-033). */
   let voices = $derived(status?.studio?.voices ?? null);
   /** Su papel en esta canción: uno fijo, uno propio por su nombre; si la canción no lo tiene, lo de todos. */
@@ -187,8 +190,10 @@
   let runs = $derived.by(() => {
     const activity = status?.studio?.activity ?? null;
     // Cantante con su papel: lo preparado en el ensayo, ajustado a cuando entra la voz de la pista.
-    if (part === "vocals" && voices && roleId) return fitToVoice(voices.runs[roleId] ?? [], activity?.vocals);
-    return part && activity ? activity[part] : null;
+    const runsOf = (ids: string[]) => (activity && ids.length > 0 ? mergeRuns(ids.map((id) => activity[id] ?? [])) : null);
+    const voice = runsOf(voiceParts(status?.studio?.parts ?? STEM_PARTS).map((p) => p.id));
+    if (singing && voices && roleId) return fitToVoice(voices.runs[roleId] ?? [], voice ?? undefined);
+    return runsOf(mine.ids);
   });
   /** Los papeles que puede elegir: los fijos, los propios de la canción en pantalla y el que ya tiene. */
   let roleOptions = $derived.by(() => {
@@ -261,13 +266,13 @@
     </div>
   {/if}
 
-  {#if part === "vocals" && voices && roleId && runs?.length === 0}
+  {#if singing && voices && roleId && runs?.length === 0}
     <div class="cue rest" role="status"><strong>{t("cue.notInSong")}</strong></div>
   {:else if cue && runs}
     <!-- Cuándo le toca: con su parte quitada de la pista, el músico no la oye; se lo dice la pantalla. -->
     <div class="cue {cue.kind}" role="status" aria-live="polite">
       {#if cue.kind === "playing"}
-        <strong>{cue.endsIn !== null ? t("cue.ending", { s: Math.ceil(cue.endsIn / 1000) }) : t(part === "vocals" ? "cue.singing" : "cue.playing")}</strong>
+        <strong>{cue.endsIn !== null ? t("cue.ending", { s: Math.ceil(cue.endsIn / 1000) }) : t(singing ? "cue.singing" : "cue.playing")}</strong>
       {:else if cue.kind === "soon"}
         <strong>{t("cue.soon", { s: Math.ceil(cue.in / 1000) })}</strong>
       {:else if cue.kind === "rest"}
@@ -283,8 +288,8 @@
       {/each}
       <span class="head" style:left="{Math.min(100, (position / length) * 100)}%"></span>
     </div>
-    {#if part === "other"}<p class="muted small">{t("cue.approx")}</p>{/if}
-  {:else if instrument && studio?.mix && !part}
+    {#if !mine.exact}<p class="muted small">{t("cue.approx")}</p>{/if}
+  {:else if instrument && studio?.mix && mine.ids.length === 0}
     <p class="muted small">{t("cue.none")}</p>
   {/if}
 
@@ -346,7 +351,7 @@
     </div>
   {:else if lyric}<p class="lyric">{lyric}</p>{/if}
   {#if studio?.mix}
-    <PhoneMixer mix={studio.mix} mixing={studio.mixing} {online} {command} />
+    <PhoneMixer mix={studio.mix} parts={studio.parts ?? STEM_PARTS} mixing={studio.mixing} {online} {command} />
   {/if}
 </section>
 

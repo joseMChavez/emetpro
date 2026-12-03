@@ -17,6 +17,8 @@ No se toma de StemKit: la descarga desde YouTube (sus condiciones lo prohíben; 
 
 ### Otros de Media Studio
 
+- **El pulso desde el clic de la multipista** (D-039): el clic importado da cada tiempo exacto; usarlo en lugar del detector (D-037) para el clic y la cuenta del teléfono del músico. Más adelante, mandar la guía hablada al teléfono.
+- **Probar la importación con una multipista comprada de verdad** (MultiTracks.com o Loop Community) antes de publicar la 0.13.9.
 - **Fondos Lottie**, si alguien los pide (hoy: imagen, video o SVG animado).
 - **Acordes** de las canciones, dentro del mismo formato con manifiesto que ya llevan letras, planes y Media Studio (D-028, D-029).
 
