@@ -72,7 +72,7 @@ describe("letra sacada de la pista", () => {
     expect(lines[3].endMs).toBe(44_000);
   });
 
-  it("un tramo largo sin comas se corta en las pausas y antes de 42 letras, con el tiempo de sus palabras", () => {
+  it("un tramo largo sin comas se corta en las pausas y antes de 52 letras, con el tiempo de sus palabras", () => {
     // Como «Por Encima del Sol»: Whisper dio 20 s de canción sin un signo.
     const text = "Ver cómo es en verdad una visión celestial de todo lo terrenal toda la historia se ve a la luz de la eternidad";
     let at = 30_000;
@@ -84,11 +84,35 @@ describe("letra sacada de la pista", () => {
       return word;
     });
     const { lines } = heardLines([{ startMs: 30_000, endMs: at, text: ` ${text}`, noSpeech: 0, words }]);
-    expect(lines.every((l) => l.text.length <= 42)).toBe(true);
+    expect(lines.every((l) => l.text.length <= 52)).toBe(true);
     expect(lines[0].text).toBe("Ver cómo es en verdad una visión celestial");
     expect(lines[1].text.startsWith("De todo lo terrenal")).toBe(true);
     expect(lines[1].startMs).toBe(words[8].startMs);
     expect(lines.map((l) => l.text.toLowerCase()).join(" ")).toBe(text.toLowerCase());
+  });
+
+  it("las líneas siguen las frases cantadas, no los tramos de Whisper, y cada diapositiva empieza con una frase", () => {
+    // Como «Por Encima del Sol»: Whisper corta el tramo a mitad de frase («se puede / ver») y no deja huecos entre
+    // palabras; la nota sostenida («verdad», «terrenal») marca dónde acaba cada frase.
+    let at = 26_000;
+    const w = (text: string, ms = 400) => {
+      const word = { text, startMs: at, endMs: at + ms };
+      at += ms;
+      return word;
+    };
+    const a = [w("de"), w("allí"), w("la"), w("vida"), w("se"), w("puede")];
+    const b = [w("ver"), w("cómo"), w("es"), w("en"), w("verdad", 2000), w("una"), w("visión"), w("celestial"), w("de"), w("todo"), w("lo"), w("terrenal", 3000), w("toda"), w("la"), w("historia")];
+    const segments = [
+      { startMs: a[0].startMs, endMs: a[a.length - 1].endMs, text: " de allí la vida se puede", noSpeech: 0, words: a },
+      { startMs: b[0].startMs, endMs: b[b.length - 1].endMs, text: " ver cómo es en verdad una visión celestial de todo lo terrenal toda la historia", noSpeech: 0, words: b },
+    ];
+    const { lines } = heardLines(segments);
+    expect(lines.map((l) => l.text)).toEqual(["De allí la vida se puede ver cómo es en verdad", "Una visión celestial de todo lo terrenal", "Toda la historia"]);
+    expect(lines[1].startMs).toBe(b[5].startMs);
+    // Cada frase en su diapositiva: la voz entra y cambia la diapositiva.
+    expect(lyricsDraft(lines, { verse: "Estrofa", chorus: "Coro" })).toBe(
+      "Estrofa 1:\nDe allí la vida se puede ver cómo es en verdad\n\nUna visión celestial de todo lo terrenal\n\nToda la historia\n",
+    );
   });
 
   it("encuentra las estrofas por el interludio o porque empiezan igual", () => {
