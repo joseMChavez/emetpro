@@ -31,6 +31,44 @@ const MODEL: Download = Download {
 };
 pub const MODEL_FILE: &str = "htdemucs-emetpro-1.onnx";
 
+/// htdemucs_6s (separa también guitarra y piano), exportado igual. Es opcional: si está, se usa en lugar del de 4.
+const MODEL_SIX: Download = Download {
+    url: "https://github.com/joseMChavez/emetpro/releases/download/modelo-htdemucs-6s-1/htdemucs-6s-emetpro-1.onnx",
+    size: 115_891_509,
+    sha256: "c33f3db4c6dd6612261c51e360d2c89f6ef18c1ce56d39f020da718038695a44",
+};
+pub const MODEL_SIX_FILE: &str = "htdemucs-6s-emetpro-1.onnx";
+
+/// Qué modelo: el de 4 partes (voz, batería, bajo y resto) o el de 6 (también guitarra y piano).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Four,
+    Six,
+}
+
+impl Model {
+    fn download(self) -> &'static Download {
+        match self {
+            Model::Four => &MODEL,
+            Model::Six => &MODEL_SIX,
+        }
+    }
+
+    fn file(self) -> &'static str {
+        match self {
+            Model::Four => MODEL_FILE,
+            Model::Six => MODEL_SIX_FILE,
+        }
+    }
+
+    fn notice(self) -> (&'static str, String) {
+        match self {
+            Model::Four => ("LICENSE-htdemucs.txt", HTDEMUCS_NOTICE.replace("{model}", "htdemucs")),
+            Model::Six => ("LICENSE-htdemucs_6s.txt", HTDEMUCS_NOTICE.replace("{model}", "htdemucs_6s")),
+        }
+    }
+}
+
 /// ONNX Runtime 1.31.1 de PyPI para este sistema: el paquete y lo que se saca de él.
 struct Runtime {
     package: Download,
@@ -76,7 +114,7 @@ const RUNTIME: Option<Runtime> = None;
 /// Avisos de licencia que se guardan junto a la biblioteca (la licencia MIT pide conservarlos).
 const NOTICES: &[&str] = &["onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"];
 
-const HTDEMUCS_NOTICE: &str = "htdemucs (Demucs v4), de Meta Platforms, Inc.\n\
+const HTDEMUCS_NOTICE: &str = "{model} (Demucs v4), de Meta Platforms, Inc.\n\
 El código de Demucs tiene licencia MIT, pero su autor dijo que los pesos del modelo (este archivo) no están cubiertos\n\
 por ella y son solo para investigación: https://github.com/facebookresearch/demucs/issues/327 y /issues/508.\n\
 EmetPro no concede ningún permiso sobre ellos: quien los descarga y usa decide si su uso lo permite y lo hace bajo su\n\
@@ -129,9 +167,10 @@ pub fn available() -> bool {
     RUNTIME.is_some()
 }
 
-/// Lo que ocupa la descarga entera, en bytes.
-pub fn download_size() -> u64 {
-    RUNTIME.as_ref().map_or(0, |r| r.package.size) + MODEL.size
+/// Lo que falta descargar para tener el modelo: él y, si no está, el motor (bytes).
+pub fn download_size(data: &Path, model: Model) -> u64 {
+    let runtime = if library_path(data).is_some_and(|p| p.is_file()) { 0 } else { RUNTIME.as_ref().map_or(0, |r| r.package.size) };
+    runtime + if root(data).join(model.file()).is_file() { 0 } else { model.download().size }
 }
 
 fn root(data: &Path) -> PathBuf {
@@ -144,11 +183,28 @@ fn library_path(data: &Path) -> Option<PathBuf> {
     Some(root(data).join(name))
 }
 
-/// Biblioteca y modelo, si están los dos (cada uno se pone en su sitio solo tras comprobarlo).
+/// Si está el modelo (y el motor para usarlo).
+pub fn has(data: &Path, model: Model) -> bool {
+    library_path(data).is_some_and(|p| p.is_file()) && root(data).join(model.file()).is_file()
+}
+
+/// Biblioteca y modelo, si están los dos (cada uno se pone en su sitio solo tras comprobarlo). Si está el de 6
+/// partes, ese.
 pub fn installed(data: &Path) -> Option<(PathBuf, PathBuf)> {
     let library = library_path(data).filter(|p| p.is_file())?;
-    let model = root(data).join(MODEL_FILE);
-    model.is_file().then_some((library, model))
+    [Model::Six, Model::Four].into_iter().map(|m| root(data).join(m.file())).find(|p| p.is_file()).map(|model| (library, model))
+}
+
+/// Borra el modelo de 6 partes y deja el resto: se vuelve a separar en 4.
+pub fn remove_six(data: &Path) -> Result<(), SeparatorError> {
+    let _turn = Turn::take()?;
+    let root = root(data);
+    let _ = std::fs::remove_file(root.join(Model::Six.notice().0));
+    match std::fs::remove_file(root.join(MODEL_SIX_FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(failed(e)),
+    }
 }
 
 pub fn remove(data: &Path) -> Result<(), SeparatorError> {
@@ -161,10 +217,11 @@ pub fn remove(data: &Path) -> Result<(), SeparatorError> {
     }
 }
 
-/// Descarga ONNX Runtime y el modelo; `progress` recibe los bytes descargados de los dos juntos.
-pub async fn download(data: &Path, mut progress: impl FnMut(u64) + Send) -> Result<(), SeparatorError> {
+/// Descarga ONNX Runtime (si no está) y el modelo; `progress` recibe los bytes descargados de los dos juntos.
+pub async fn download(data: &Path, which: Model, mut progress: impl FnMut(u64) + Send) -> Result<(), SeparatorError> {
     let runtime = RUNTIME.as_ref().ok_or(SeparatorError::Unavailable)?;
     let _turn = Turn::take()?;
+    let total = download_size(data, which);
     let root = root(data);
     std::fs::create_dir_all(&root).map_err(failed)?;
     let mut done = 0;
@@ -178,20 +235,21 @@ pub async fn download(data: &Path, mut progress: impl FnMut(u64) + Send) -> Resu
         let extracted = extract(&part, &root, runtime.library);
         let _ = std::fs::remove_file(&part);
         extracted?;
+        done += runtime.package.size;
     }
-    done += runtime.package.size;
-    let model = root.join(MODEL_FILE);
+    let model = root.join(which.file());
     if !model.is_file() {
-        let part = root.join(format!("{MODEL_FILE}.part"));
-        let result = fetch(&MODEL, &part, &mut |n| progress(done + n)).await;
+        let part = root.join(format!("{}.part", which.file()));
+        let result = fetch(which.download(), &part, &mut |n| progress(done + n)).await;
         if let Err(e) = result {
             let _ = std::fs::remove_file(&part);
             return Err(e);
         }
         std::fs::rename(&part, &model).map_err(failed)?;
-        let _ = std::fs::write(root.join("LICENSE-htdemucs.txt"), HTDEMUCS_NOTICE);
+        let (name, notice) = which.notice();
+        let _ = std::fs::write(root.join(name), notice);
     }
-    progress(download_size());
+    progress(total);
     Ok(())
 }
 
@@ -334,9 +392,40 @@ mod tests {
 
     #[test]
     fn solo_los_archivos_fijados() {
-        assert!(check(MODEL.sha256, MODEL.size, &MODEL).is_ok());
-        assert!(check(MODEL.sha256, MODEL.size - 1, &MODEL).is_err());
-        assert!(check(&"0".repeat(64), MODEL.size, &MODEL).is_err());
+        for model in [&MODEL, &MODEL_SIX] {
+            assert!(check(model.sha256, model.size, model).is_ok());
+            assert!(check(model.sha256, model.size - 1, model).is_err());
+            assert!(check(&"0".repeat(64), model.size, model).is_err());
+        }
+    }
+
+    #[test]
+    fn si_esta_el_de_seis_se_usa_ese() {
+        let data = std::env::temp_dir().join(format!("emetpro-seis-{}", std::process::id()));
+        let root = root(&data);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(installed(&data).is_none());
+        let Some(library) = library_path(&data) else { return };
+        std::fs::write(&library, b"").unwrap();
+        std::fs::write(root.join(MODEL_FILE), b"").unwrap();
+        assert_eq!(installed(&data).unwrap().1, root.join(MODEL_FILE));
+        // Con el motor ya descargado, el de 6 solo pide su modelo.
+        assert_eq!(download_size(&data, Model::Six), MODEL_SIX.size);
+        assert_eq!(download_size(&data, Model::Four), 0);
+        assert!(has(&data, Model::Four) && !has(&data, Model::Six));
+        std::fs::write(root.join(MODEL_SIX_FILE), b"").unwrap();
+        assert_eq!(installed(&data).unwrap().1, root.join(MODEL_SIX_FILE));
+        remove_six(&data).unwrap_or_else(|_| panic!("borrar el de 6"));
+        assert_eq!(installed(&data).unwrap().1, root.join(MODEL_FILE));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn el_aviso_nombra_su_modelo() {
+        let (name, text) = Model::Six.notice();
+        assert_eq!(name, "LICENSE-htdemucs_6s.txt");
+        assert!(text.starts_with("htdemucs_6s (Demucs v4)") && text.contains("solo para investigación"));
+        assert!(Model::Four.notice().1.starts_with("htdemucs (Demucs v4)"));
     }
 
     /// La descarga de verdad (ONNX Runtime de PyPI y el modelo de las Releases), en una carpeta temporal:
@@ -346,10 +435,12 @@ mod tests {
     fn descarga_el_separador() {
         let data = std::env::temp_dir().join(format!("emetpro-descarga-separador-{}", std::process::id()));
         let mut last = 0;
+        let total = download_size(&data, Model::Four);
         let started = Instant::now();
-        tauri::async_runtime::block_on(download(&data, |done| last = done)).unwrap_or_else(|_| panic!("descargar"));
+        tauri::async_runtime::block_on(download(&data, Model::Four, |done| last = done)).unwrap_or_else(|_| panic!("descargar"));
         println!("{} MB en {:?}", last / 1_000_000, started.elapsed());
-        assert_eq!(last, download_size());
+        assert_eq!(last, total);
+        assert_eq!(download_size(&data, Model::Four), 0);
         let (library, model) = installed(&data).expect("instalado");
         assert!(library.is_file() && model.is_file());
         assert!(root(&data).join("onnxruntime-LICENSE").is_file() && root(&data).join("LICENSE-htdemucs.txt").is_file());

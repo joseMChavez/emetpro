@@ -146,3 +146,27 @@ describe("resumen de la mezcla", () => {
     expect(changedParts(null, STEM_PARTS)).toEqual({ off: [], low: [] });
   });
 });
+
+describe("separada en 6 partes (htdemucs_6s)", () => {
+  const four = { vocals: track("voz"), drums: track("bateria"), bass: track("bajo"), other: track("resto"), voiceOffDb: 0, voiceLowDb: 0 };
+  const six = { ...four, guitar: track("guitarra"), piano: track("piano") };
+  const song = (stems: unknown) => ({ stems, multitrack: null, mix: null }) as unknown as MediaSong;
+
+  it("tiene guitarra y piano solo si las dos están", () => {
+    expect(songParts(song(four)).map((p) => p.id)).toEqual(["vocals", "drums", "bass", "other"]);
+    expect(songParts(song(six)).map((p) => p.id)).toEqual(["vocals", "drums", "bass", "guitar", "piano", "other"]);
+    expect(songParts(song({ ...four, guitar: track("guitarra") })).map((p) => p.id)).toEqual(["vocals", "drums", "bass", "other"]);
+    expect(mixSources(song(six)).map((s) => s.track.name)).toEqual(["voz", "bateria", "bajo", "guitarra", "piano", "resto"]);
+  });
+
+  it("el guitarrista y el pianista quitan su parte, no el resto", () => {
+    const parts = songParts(song(six));
+    expect(partsFor("electricGuitar", parts)).toEqual({ ids: ["guitar"], exact: true });
+    expect(partsFor("acousticGuitar", parts)).toEqual({ ids: ["guitar"], exact: true });
+    expect(partsFor("piano", parts)).toEqual({ ids: ["piano"], exact: true });
+    // El teclado sigue en el resto: se suaviza.
+    expect(bandMix(["piano", "keys"], parts)).toEqual({ piano: "off", other: "low" });
+    // Con 4 partes, como antes.
+    expect(bandMix(["piano"], STEM_PARTS)).toEqual({ other: "low" });
+  });
+});

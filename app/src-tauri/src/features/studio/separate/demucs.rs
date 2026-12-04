@@ -4,25 +4,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dsp::{Stft, FRAMES, FREQS, SEGMENT};
 
-/// Fuentes de htdemucs, en su orden: batería, bajo, otros, voz.
-pub const SOURCES: usize = 4;
+/// Fuentes de htdemucs, en su orden: batería, bajo, otros, voz; htdemucs_6s añade guitarra y piano detrás.
 pub const DRUMS: usize = 0;
 pub const BASS: usize = 1;
 pub const OTHER: usize = 2;
 pub const VOCALS: usize = 3;
+pub const GUITAR: usize = 4;
+pub const PIANO: usize = 5;
+/// Cuántas fuentes da cada modelo.
+pub const FOUR: usize = 4;
+pub const SIX: usize = 6;
 const CHANNELS: usize = 2;
 
-/// Lo que da la red para un trozo: espectrograma de cada fuente [SOURCES][CHANNELS*2][FREQS][FRAMES] y onda de cada
-/// fuente [SOURCES][CHANNELS][SEGMENT], aplanados.
+/// Lo que da la red para un trozo: espectrograma de cada fuente [fuentes][CHANNELS*2][FREQS][FRAMES] y onda de cada
+/// fuente [fuentes][CHANNELS][SEGMENT], aplanados.
 pub struct ModelOutput {
     pub spec: Vec<f32>,
     pub wave: Vec<f32>,
 }
 
-/// Cada fuente en el orden de htdemucs (`DRUMS`, `BASS`, `OTHER`, `VOCALS`), [CHANNELS][muestras]. Una canción de
-/// 5 minutos ocupa unos 420 MB así: se guardan y se sueltan enseguida.
+/// Cada fuente en el orden de htdemucs (`DRUMS`, `BASS`, `OTHER`, `VOCALS` y, con htdemucs_6s, `GUITAR` y
+/// `PIANO`), [CHANNELS][muestras]. Una canción de 5 minutos ocupa unos 105 MB por fuente así: se guardan y se
+/// sueltan enseguida.
 pub struct Stems {
-    pub sources: [[Vec<f32>; CHANNELS]; SOURCES],
+    pub sources: Vec<[Vec<f32>; CHANNELS]>,
 }
 
 impl Stems {
@@ -31,11 +36,11 @@ impl Stems {
         &self.sources[VOCALS]
     }
 
-    /// Todo menos la voz: batería, bajo y otros sumados (la versión sin voz).
+    /// Todo menos la voz sumado (la versión sin voz).
     pub fn instrumental(&self) -> [Vec<f32>; CHANNELS] {
         std::array::from_fn(|c| {
             let mut out = self.sources[DRUMS][c].clone();
-            for source in [BASS, OTHER] {
+            for source in (BASS..self.sources.len()).filter(|s| *s != VOCALS) {
                 for (o, x) in out.iter_mut().zip(&self.sources[source][c]) {
                     *o += x;
                 }
@@ -92,7 +97,8 @@ pub fn source_wave(stft: &Stft, out: &ModelOutput, source: usize, channel: usize
     wave
 }
 
-/// Separa la pista en sus cuatro fuentes. `model` recibe la onda del trozo [CHANNELS][SEGMENT] y su espectrograma.
+/// Separa la pista en las fuentes del modelo (4 o 6: se ve en lo que devuelve). `model` recibe la onda del trozo
+/// [CHANNELS][SEGMENT] y su espectrograma.
 pub fn separate(
     mix: &[Vec<f32>; CHANNELS],
     mut model: impl FnMut(&[f32], &[f32]) -> Result<ModelOutput, String>,
@@ -105,7 +111,7 @@ pub fn separate(
     // torch: cat(arange(1, half + 1), arange(SEGMENT - half, 0, -1)) / máximo.
     let weight: Vec<f32> = (0..SEGMENT).map(|i| if i < half { (i + 1) as f32 } else { (SEGMENT - i) as f32 } / half as f32).collect();
     let stft = Stft::default();
-    let mut sources: [[Vec<f32>; CHANNELS]; SOURCES] = std::array::from_fn(|_| [vec![0f32; length], vec![0f32; length]]);
+    let mut sources: Vec<[Vec<f32>; CHANNELS]> = Vec::new();
     let mut total = vec![0f32; length];
     let offsets: Vec<usize> = (0..length).step_by(stride).collect();
     for (k, &offset) in offsets.iter().enumerate() {
@@ -116,6 +122,15 @@ pub fn separate(
         let (input, chunk_length, trim) = chunk(mix, offset);
         let mag = magnitude(&stft, &input);
         let out = model(&input, &mag).map_err(SeparateError::Model)?;
+        let count = out.wave.len() / (CHANNELS * SEGMENT);
+        if !matches!(count, FOUR | SIX) || out.wave.len() != count * CHANNELS * SEGMENT || out.spec.len() != count * CHANNELS * 2 * FREQS * FRAMES {
+            return Err(SeparateError::Model(format!("el modelo dio {} muestras, no 4 ni 6 fuentes", out.wave.len())));
+        }
+        if sources.is_empty() {
+            sources = (0..count).map(|_| [vec![0f32; length], vec![0f32; length]]).collect();
+        } else if sources.len() != count {
+            return Err(SeparateError::Model("el modelo cambió de fuentes a mitad".into()));
+        }
         for (source, targets) in sources.iter_mut().enumerate() {
             for (channel, target) in targets.iter_mut().enumerate() {
                 let wave = source_wave(&stft, &out, source, channel);
@@ -129,6 +144,10 @@ pub fn separate(
         }
     }
     progress(offsets.len(), offsets.len());
+    if sources.is_empty() {
+        // Sin muestras la red no llega a correr.
+        sources = (0..FOUR).map(|_| [Vec::new(), Vec::new()]).collect();
+    }
     for channel in sources.iter_mut().flatten() {
         for (x, w) in channel.iter_mut().zip(&total) {
             *x /= w;

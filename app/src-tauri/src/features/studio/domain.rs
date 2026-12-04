@@ -252,8 +252,9 @@ pub struct SongBeat {
 }
 
 /// Las partes de una pista (htdemucs): duran lo mismo que la original y sirven los mismos tiempos. El resto es lo que
-/// el separador no reconoce como voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. Con todo normal suena
-/// la pista original, no la suma.
+/// el separador no reconoce como voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. Con el separador de 6
+/// partes (htdemucs_6s) la guitarra y el piano salen aparte y el resto lleva lo demás. Con todo normal suena la pista
+/// original, no la suma.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stems {
@@ -261,6 +262,11 @@ pub struct Stems {
     pub drums: AudioTrack,
     pub bass: AudioTrack,
     pub other: AudioTrack,
+    /// Solo con el separador de 6 partes: o están las dos o ninguna.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guitar: Option<AudioTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano: Option<AudioTrack>,
     /// Cuánto se sube la mezcla (dB) cuando la voz está quitada o baja: sin voz, una canción en la que la voz era lo
     /// principal queda muy baja (D-029). Se mide al separar.
     #[serde(default)]
@@ -270,12 +276,21 @@ pub struct Stems {
 }
 
 impl Stems {
-    pub fn tracks(&self) -> [&AudioTrack; 4] {
-        [&self.vocals, &self.drums, &self.bass, &self.other]
+    /// Sus pistas en el orden de `STEM_IDS` (4 o 6).
+    pub fn tracks(&self) -> impl Iterator<Item = &AudioTrack> {
+        [&self.vocals, &self.drums, &self.bass, &self.other].into_iter().chain(self.guitar.iter()).chain(self.piano.iter())
     }
 
-    pub fn tracks_mut(&mut self) -> [&mut AudioTrack; 4] {
+    pub fn tracks_mut(&mut self) -> impl Iterator<Item = &mut AudioTrack> {
         [&mut self.vocals, &mut self.drums, &mut self.bass, &mut self.other]
+            .into_iter()
+            .chain(self.guitar.iter_mut())
+            .chain(self.piano.iter_mut())
+    }
+
+    /// Las claves de sus partes en la mezcla, en el orden de `tracks`.
+    pub fn part_ids(&self) -> Vec<&'static str> {
+        STEM_IDS.iter().copied().take(if self.guitar.is_some() && self.piano.is_some() { 6 } else { 4 }).collect()
     }
 }
 
@@ -295,6 +310,8 @@ pub enum PartKind {
     Synth,
     AcousticGuitar,
     ElectricGuitar,
+    /// Guitarras sin distinguir (la del separador de 6 partes, o una multipista que no dice cuál).
+    Guitar,
     Strings,
     Winds,
     Other,
@@ -344,8 +361,9 @@ impl Multitrack {
     }
 }
 
-/// Las claves de las partes de una pista separada (`Stems`), en su orden.
-pub const STEM_IDS: [&str; 4] = ["vocals", "drums", "bass", "other"];
+/// Las claves de las partes de una pista separada (`Stems`), en su orden: las 4 primeras siempre, guitarra y piano con
+/// el separador de 6 partes.
+pub const STEM_IDS: [&str; 6] = ["vocals", "drums", "bass", "other", "guitar", "piano"];
 
 /// Cómo suena una parte. Tres niveles y no un deslizador: se cambia de un toque en el culto, también desde el
 /// teléfono, y cada combinación se puede guardar ya mezclada.
@@ -626,7 +644,7 @@ impl MediaSong {
     pub fn part_ids(&self) -> Vec<&str> {
         match (&self.multitrack, &self.stems) {
             (Some(m), _) => m.parts.iter().map(|p| p.id.as_str()).collect(),
-            (None, Some(_)) => STEM_IDS.to_vec(),
+            (None, Some(stems)) => stems.part_ids(),
             (None, None) => Vec::new(),
         }
     }
@@ -1104,7 +1122,7 @@ mod tests {
         song.mix = Some(mix(&[("drums", Level::Off)]));
         assert_eq!(codes(&song), vec![IssueCode::StemsMissing]);
         let track = |n: &str| AudioTrack { path: format!("/p/{n}.flac"), name: n.into(), duration_ms: 125_000 };
-        song.stems = Some(Stems { vocals: track("voz"), drums: track("bateria"), bass: track("bajo"), other: track("resto"), voice_off_db: 0.0, voice_low_db: 0.0 });
+        song.stems = Some(Stems { vocals: track("voz"), drums: track("bateria"), bass: track("bajo"), other: track("resto"), guitar: None, piano: None, voice_off_db: 0.0, voice_low_db: 0.0 });
         assert_eq!(codes(&song), vec![]);
         song.mix = Some(mix(&[("vocals", Level::Off), ("drums", Level::Off), ("bass", Level::Off), ("other", Level::Off)]));
         assert_eq!(codes(&song), vec![IssueCode::SilentMix]);

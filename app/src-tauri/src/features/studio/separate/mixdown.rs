@@ -41,13 +41,20 @@ pub fn compensation(stems: &Stems, mix: &Stereo) -> VoiceCompensation {
     VoiceCompensation { off_db: measure(0.0), low_db: measure(LOW_GAIN) }
 }
 
-/// Guarda cada parte en FLAC, en el orden voz, batería, bajo y resto.
-pub fn save(targets: [&Path; 4], stems: &Stems) -> Result<(), String> {
-    let order = [demucs::VOCALS, demucs::DRUMS, demucs::BASS, demucs::OTHER];
-    for (target, source) in targets.into_iter().zip(order) {
-        audio::write_flac(target, &stems.sources[source])?;
+/// En qué orden se guardan las partes: voz, batería, bajo y resto; con htdemucs_6s, también guitarra y piano.
+pub const SAVE_ORDER: [usize; 6] = [demucs::VOCALS, demucs::DRUMS, demucs::BASS, demucs::OTHER, demucs::GUITAR, demucs::PIANO];
+
+/// Guarda cada parte en FLAC, en el orden de `SAVE_ORDER`: las 4 o 6 primeras de `targets`, según el modelo.
+/// Devuelve cuántas guardó.
+pub fn save(targets: &[&Path], stems: &Stems) -> Result<usize, String> {
+    let count = stems.sources.len();
+    if targets.len() < count {
+        return Err(format!("faltan archivos para {count} partes"));
     }
-    Ok(())
+    for (target, source) in targets.iter().zip(&SAVE_ORDER[..count]) {
+        audio::write_flac(target, &stems.sources[*source])?;
+    }
+    Ok(count)
 }
 
 /// Un tramo [inicio, fin) en ms en que canta alguien en vivo: ahí la voz de la pista se quita (D-033).
@@ -64,9 +71,9 @@ pub struct PartMix<'a> {
     pub voice: bool,
 }
 
-/// Las cuatro partes de una pista separada (voz, batería, bajo y resto) con su nivel.
+/// Las partes de una pista separada (voz, batería, bajo, resto y quizá guitarra y piano) con su nivel.
 #[cfg(test)]
-pub fn stem_parts<'a>(paths: [&'a Path; 4], levels: [Level; 4]) -> Vec<PartMix<'a>> {
+pub fn stem_parts<'a, const N: usize>(paths: [&'a Path; N], levels: [Level; N]) -> Vec<PartMix<'a>> {
     paths.into_iter().zip(levels).enumerate().map(|(i, (path, level))| PartMix { path, level, voice: i == 0 }).collect()
 }
 
@@ -427,28 +434,34 @@ mod tests {
         let var = |n: &str| std::path::PathBuf::from(std::env::var(n).unwrap());
         let out = var("EMETPRO_OUT");
         std::fs::create_dir_all(&out).unwrap();
-        let names = ["voz", "bateria", "bajo", "resto"].map(|n| out.join(format!("{n}.flac")));
+        const FILES: [&str; 6] = ["voz", "bateria", "bajo", "resto", "guitarra", "piano"];
+        let names = FILES.map(|n| out.join(format!("{n}.flac")));
         let started = std::time::Instant::now();
+        let targets = names.each_ref().map(|n| n.as_path());
         let request = prepare::Request {
             track: &var("EMETPRO_TRACK"),
-            stems: Some([names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()]),
+            stems: Some(targets.as_slice()),
             whisper_model: None,
             language: None,
             prompt: "",
         };
-        let compensation = if names.iter().all(|n| n.is_file()) {
+        let compensation = if names[0].is_file() {
             // Ya separada antes: se miden las mezclas con las mismas partes.
-            let [vocals, drums, bass, other] = names.each_ref().map(|n| audio::decode(n).unwrap());
-            let stems = Stems { sources: [drums, bass, other, vocals] };
-            compensation(&stems, &audio::decode(&var("EMETPRO_TRACK")).unwrap())
+            let read: Vec<Stereo> = names.iter().filter(|n| n.is_file()).map(|n| audio::decode(n).unwrap()).collect();
+            let mut sources = vec![Default::default(); read.len()];
+            for (part, source) in read.into_iter().zip(SAVE_ORDER) {
+                sources[source] = part;
+            }
+            compensation(&Stems { sources }, &audio::decode(&var("EMETPRO_TRACK")).unwrap())
         } else {
             let prepared = prepare::prepare(&var("EMETPRO_DATA"), request, |_| {}).unwrap_or_else(|_| panic!("separar"));
-            let (ms, compensation) = prepared.stems.unwrap();
+            let (ms, compensation, _) = prepared.stems.unwrap();
             println!("{ms} ms separados y guardados en {:?}", started.elapsed());
             compensation
         };
         println!("compensación {compensation:?}");
-        for (name, path) in ["voz", "bateria", "bajo", "resto"].iter().zip(&names) {
+        let count = names.iter().filter(|n| n.is_file()).count();
+        for (name, path) in FILES.iter().zip(&names).take(count) {
             let t = std::time::Instant::now();
             let runs = activity(&audio::decode(path).unwrap());
             let text: Vec<String> = runs.iter().map(|r| format!("{:.1}–{:.1}", r[0] as f32 / 1000.0, r[1] as f32 / 1000.0)).collect();
@@ -460,13 +473,19 @@ mod tests {
             ("sin-bateria", Mix([("drums".to_string(), Level::Off)].into())),
             ("sin-bajo", Mix([("bass".to_string(), Level::Off)].into())),
             ("sin-resto", Mix([("other".to_string(), Level::Off)].into())),
+            ("sin-guitarra", Mix([("guitar".to_string(), Level::Off)].into())),
+            ("sin-piano", Mix([("piano".to_string(), Level::Off)].into())),
         ];
         let original = audio::decode(&var("EMETPRO_TRACK")).unwrap();
         let reference = audio::loudness(&original).unwrap();
-        for (name, mix) in mixes {
+        for (name, mix) in mixes.into_iter().take(count + 1) {
             let t = std::time::Instant::now();
-            let paths = [names[0].as_path(), names[1].as_path(), names[2].as_path(), names[3].as_path()];
-            let audio = render(&stem_parts(paths, STEM_IDS.map(|id| mix.level(id))), compensation, &[]).unwrap();
+            let parts: Vec<PartMix> = names[..count]
+                .iter()
+                .enumerate()
+                .map(|(i, n)| PartMix { path: n.as_path(), level: mix.level(STEM_IDS[i]), voice: i == 0 })
+                .collect();
+            let audio = render(&parts, compensation, &[]).unwrap();
             let render_time = t.elapsed();
             let target = out.join(format!("{name}.wav"));
             write_wav(&target, &audio).unwrap();

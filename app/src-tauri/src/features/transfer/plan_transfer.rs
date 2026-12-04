@@ -421,7 +421,7 @@ mod tests {
             Some(files.len() - 1)
         });
         let stems = packed.stems.as_ref().unwrap();
-        assert_eq!(stems.tracks().map(|t| t.path.as_str()), ["@2", "@3", "@4", "@5"]);
+        assert_eq!(stems.tracks().map(|t| t.path.as_str()).collect::<Vec<_>>(), ["@2", "@3", "@4", "@5"]);
         assert_eq!(stems.voice_off_db, 4.5);
         assert!(packed.mix.is_some());
         let tracks: HashMap<usize, String> = (0..6).map(|i| (i, format!("/iglesia/pistas/{i}.flac"))).collect();
