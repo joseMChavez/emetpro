@@ -10,7 +10,8 @@
   import { loadRecognizer, recognizer } from "./recognizer.svelte";
   import { loadSeparator, separator } from "./separator.svelte";
   import RecognizerDownload from "./RecognizerDownload.svelte";
-  import { PARTS } from "./mix";
+  import { STEM_PARTS } from "./mix";
+  import { partName } from "./partname";
   import type { PrepareChoice } from "./sync";
   import SeparatorDownload from "./SeparatorDownload.svelte";
 
@@ -19,6 +20,7 @@
     title,
     hasLyrics,
     hasStems,
+    multitrack = false,
     disabled = false,
     prepare,
     onprepared,
@@ -29,6 +31,8 @@
     hasLyrics: boolean;
     /** Ya está separada en partes: separar es «volver a separar». */
     hasStems: boolean;
+    /** Tiene multipista (D-039): ya tiene cada instrumento, no se separa (se perdería la multipista). */
+    multitrack?: boolean;
     disabled?: boolean;
     /** Antes de empezar (p. ej. pausar la pista del editor). */
     prepare?: () => void;
@@ -87,7 +91,7 @@
     // Lo que tiene sentido con lo que ya hay: sin letra, sacarla; sin partes, separarla (si se puede).
     lyrics = !hasLyrics;
     sync = true;
-    voice = !hasStems && separatorAvailable;
+    voice = !hasStems && !multitrack && separatorAvailable;
     error = null;
     open = true;
   }
@@ -98,7 +102,7 @@
     error = null;
     progress = { phase: "reading" };
     try {
-      const names = PARTS.map((p) => t(`mix.part.${p}`));
+      const names = STEM_PARTS.map(partName);
       const result = await platform.studioPrepare(audio.path, names, language, title.trim(), listen, voice);
       onprepared(result, { lyrics, sync, voice });
       open = false;
@@ -132,10 +136,12 @@
           <input type="checkbox" bind:checked={sync} />
           <span>{t("prepare.sync")}</span>
         </label>
+        {#if !multitrack}
         <label class="check">
           <input type="checkbox" bind:checked={voice} disabled={!separatorAvailable} />
           <span>{t(hasStems ? "prepare.voiceAgain" : "prepare.voice")} {#if !separatorAvailable}<span class="muted small">· {t("error.separatorUnavailable")}</span>{/if}</span>
         </label>
+        {/if}
         {#if listen}
           <label class="field-row">
             <span class="label">{t("whisper.language")}</span>

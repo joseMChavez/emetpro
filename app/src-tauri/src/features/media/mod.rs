@@ -11,8 +11,8 @@ use tauri::Wry;
 pub const NAME: &str = "media";
 
 /// El audio de un video, para otra funcionalidad (Media Studio, D-029). Err(None) = no hay avconvert ni ffmpeg.
-pub fn extract_audio(source: &std::path::Path, target: &std::path::Path) -> Result<(), Option<String>> {
-    video::extract_audio(source, target).map_err(|e| match e {
+pub fn extract_audio(source: &std::path::Path, target: &std::path::Path, readable: &dyn Fn(&std::path::Path) -> bool) -> Result<(), Option<String>> {
+    video::extract_audio(source, target, readable).map_err(|e| match e {
         video::VideoError::NoConverter => None,
         video::VideoError::Failed(reason) => Some(reason),
     })

@@ -836,6 +836,9 @@ fn place(
         for track in song.audio.iter().chain(song.instrumental.iter()).chain(stems) {
             copy_ref(&track.path, true)?;
         }
+        for track in song.multitrack.iter().flat_map(|m| m.tracks()) {
+            copy_ref(&track.path, true)?;
+        }
         for path in song.background.iter().chain(song.sections.iter().filter_map(|s| s.background.as_ref())) {
             copy_ref(path, false)?;
         }

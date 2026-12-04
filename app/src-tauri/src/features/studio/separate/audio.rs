@@ -20,9 +20,35 @@ pub type Stereo = [Vec<f32>; 2];
 /// La pista en estéreo a 44,1 kHz (un canal se duplica; de más de dos se toman los dos primeros).
 pub fn decode(path: &Path) -> Result<Stereo, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
+    decode_source(Box::new(file), path.extension().and_then(|e| e.to_str()))
+}
+
+/// Si la app sabe leer el audio de `path` (sin leerlo entero). El Opus de un video .webm, por ejemplo, no.
+pub fn can_decode(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else { return false };
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let Ok(format) = symphonia::default::get_probe().probe(&hint, stream, FormatOptions::default(), MetadataOptions::default()) else {
+        return false;
+    };
+    let Some(params) = format.default_track(TrackType::Audio).and_then(|t| t.codec_params.as_ref()).and_then(|p| p.audio()).cloned() else {
+        return false;
+    };
+    symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default()).is_ok()
+}
+
+/// Como `decode`, de un archivo ya leído (una pista dentro de un zip). `ext`: su extensión, para reconocer el formato.
+pub fn decode_bytes(bytes: Vec<u8>, ext: &str) -> Result<Stereo, String> {
+    decode_source(Box::new(std::io::Cursor::new(bytes)), Some(ext))
+}
+
+fn decode_source(source: Box<dyn symphonia::core::io::MediaSource>, ext: Option<&str>) -> Result<Stereo, String> {
+    let stream = MediaSourceStream::new(source, Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = ext {
         hint.with_extension(ext);
     }
     let mut format = symphonia::default::get_probe()
@@ -304,5 +330,28 @@ mod loudness_check {
             let a = super::decode(std::path::Path::new(p)).unwrap();
             println!("{p}: {:.1} LUFS", super::loudness(&a).unwrap());
         }
+    }
+
+    /// El audio de un video .webm (Opus) no se lee tal cual; sacado para Media Studio, sí (se pasa a AAC).
+    /// Necesita ffmpeg con libopus; si no lo hay, no se prueba.
+    #[test]
+    fn el_audio_de_un_webm_se_puede_leer() {
+        let dir = std::env::temp_dir().join(format!("emetpro-webm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let webm = dir.join("clip.webm");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus"])
+            .arg(&webm)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        assert!(!super::can_decode(&webm));
+        let out = dir.join("clip.m4a");
+        crate::features::media::extract_audio(&webm, &out, &super::can_decode).unwrap();
+        assert!(super::can_decode(&out));
+        assert!(super::decode(&out).unwrap()[0].len() > super::RATE as usize);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

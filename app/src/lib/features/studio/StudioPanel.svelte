@@ -172,7 +172,8 @@
               </span>
               <!-- Con texto, no solo color: se distingue sin ver colores. -->
               <span class="badge" class:track={song.mode === "track"}>{t(song.mode === "track" ? "studio.badge.track" : "studio.badge.live")}</span>
-              {#if song.stems}<span class="badge track" title={t("studio.badge.stemsHint")}>{t("studio.badge.stems")}</span>{/if}
+              {#if song.multitrack}<span class="badge track" title={t("studio.badge.multitrackHint")}>{t("studio.badge.multitrack")}</span>
+              {:else if song.stems}<span class="badge track" title={t("studio.badge.stemsHint")}>{t("studio.badge.stems")}</span>{/if}
               {#if song.mode === "track" && !song.order.some((e) => e.timing)}
                 <span class="badge warn">{t("studio.badge.unsynced")}</span>
               {/if}

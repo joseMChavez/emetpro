@@ -201,7 +201,7 @@ export interface ObsCamera {
 // Tiempos en ms desde el comienzo de la pista; solo comienzos: cada tramo dura hasta que empieza el siguiente.
 
 export type SongMode = "track" | "live";
-export type SectionKind = "intro" | "verse" | "preChorus" | "chorus" | "bridge" | "instrumental" | "interlude" | "tag" | "outro" | "custom";
+export type SectionKind = "title" | "intro" | "verse" | "preChorus" | "chorus" | "bridge" | "instrumental" | "interlude" | "tag" | "outro" | "custom";
 
 export interface AudioTrack {
   path: string;
@@ -305,6 +305,8 @@ export interface MediaSong {
   voiceless?: boolean;
   /** La pista separada en voz, batería, bajo y resto (D-031). Con partes, `mix` reemplaza a `voiceless`. */
   stems?: Stems | null;
+  /** Una multipista importada (D-039): cada instrumento en su pista. Con multipista, `audio` es la suma de sus partes. */
+  multitrack?: Multitrack | null;
   /** Cómo suena cada parte; ausente = todas normales (suena la original). */
   mix?: Mix | null;
   /** Papeles de canto propios de la canción, además de los fijos (D-033). */
@@ -335,12 +337,69 @@ export interface Stems {
   voiceLowDb: number;
 }
 
+/** Las partes de una pista separada. */
 export type StemPart = "vocals" | "drums" | "bass" | "other";
+/** Qué suena en cada pista de una multipista (D-039). Como `Instrument` del remoto donde hay uno. */
+export type PartKind =
+  | "vocals" | "choir" | "drums" | "percussion" | "bass" | "piano" | "keys" | "synth" | "acousticGuitar" | "electricGuitar" | "strings" | "winds" | "other";
+
+/** Una pista de la multipista. `id` es su clave en la mezcla. */
+export interface TrackPart {
+  id: string;
+  kind: PartKind;
+  /** Cómo se llama en la multipista («EG 1»). */
+  label: string;
+  track: AudioTrack;
+}
+
+/** Una multipista importada (D-039). El clic y la guía hablada nunca suenan en el templo. */
+export interface Multitrack {
+  parts: TrackPart[];
+  click?: AudioTrack | null;
+  guide?: AudioTrack | null;
+  voiceOffDb: number;
+  voiceLowDb: number;
+}
+
 /** Normal, bajo (−9 dB) o quitado. */
 export type Level = "normal" | "low" | "off";
-export type Mix = Partial<Record<StemPart, Level>>;
-/** Cuándo suena cada parte: tramos [inicio, fin) en ms (para avisar al músico cuándo entra). */
-export type StemActivity = Record<StemPart, [number, number][]>;
+/** Cómo suena cada parte, por su clave: «vocals», «drums»… en una pista separada, o el id de una pista de la multipista. */
+export type Mix = Partial<Record<string, Level>>;
+/** Cuándo suena cada parte, por su clave: tramos [inicio, fin) en ms (para avisar al músico cuándo entra). */
+export type StemActivity = Record<string, [number, number][]>;
+
+/** Una parte que se manda mezclar o medir. `voice`: es la voz principal. */
+export interface MixSource {
+  id: string;
+  track: AudioTrack;
+  voice: boolean;
+}
+
+/** Qué hacer con cada archivo de una multipista al importarla. */
+export type MultitrackRole = PartKind | "click" | "guide" | "skip";
+
+/** Un archivo de la multipista elegida, con lo que se cree que es. */
+export interface ScannedFile {
+  name: string;
+  label: string;
+  role: MultitrackRole;
+  bytes: number;
+}
+
+export interface MultitrackScan {
+  id: string;
+  /** El nombre de la carpeta o del zip: suele ser el título. */
+  title: string;
+  files: ScannedFile[];
+  /** Audio en un formato que no se puede leer (AIFF…). */
+  unreadable: string[];
+}
+
+export interface ImportedMultitrack {
+  /** La pista completa (la suma de las partes). */
+  audio: AudioTrack;
+  multitrack: Multitrack;
+}
 
 /** Tónica en semitonos desde Do (0 = Do, 7 = Sol) y si es menor. */
 export interface MusicalKey {
@@ -352,7 +411,7 @@ export type IssueCode =
   | "missingTitle" | "invalidReference" | "missingId" | "duplicateId" | "emptyOrder" | "unknownSection" | "trackWithoutAudio" | "invalidAudio"
   | "timeOutOfTrack" | "entriesOutOfOrder" | "sameEntryStart" | "unknownSlide" | "duplicateCue" | "slidesOutOfOrder" | "slideOutsideEntry"
   | "linesOutOfOrder" | "lineOutsideSlide" | "lineEndBeforeStart" | "linesOverlap" | "wordsOutOfOrder" | "wordOutsideLine"
-  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing" | "stemsMissing" | "silentMix";
+  | "unusedSection" | "emptySlide" | "untimedEntry" | "untimedSlide" | "extraLineCues" | "extraWordCues" | "shortSlide" | "invalidTranspose" | "invalidKey" | "instrumentalMissing" | "stemsMissing" | "silentMix" | "invalidMultitrack";
 
 export interface SongIssue {
   code: IssueCode;
@@ -425,6 +484,11 @@ export type CommandError =
   | { code: "separatorTerms" }
   | { code: "separatorDownload"; message: string }
   | { code: "separateFailed"; reason: string }
+  | { code: "multitrackEmpty" }
+  | { code: "multitrackTooMany"; max: number }
+  | { code: "multitrackBusy" }
+  | { code: "multitrackCanceled" }
+  | { code: "multitrackFailed"; reason: string }
   | { code: "prepareFailed"; reason: string }
   | { code: "importFailed"; file: string; reason: string }
   | { code: "exportFailed"; reason: string }
@@ -728,11 +792,18 @@ export interface Platform {
   studioPrepare(path: string, names: string[], language: string, prompt: string, listen: boolean, separate: boolean): Promise<PreparedTrack>;
   /** La pista con esa mezcla de las partes (se hace la primera vez y se reutiliza): su ruta para `studioReadAudio`. */
   /** `gaps`: tramos [inicio, fin) en ms en que canta alguien en vivo; ahí se quita la voz de la pista (D-033). */
-  studioMix(stems: Stems, mix: Mix, gaps?: [number, number][]): Promise<string>;
-  /** Copia las partes a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
-  studioExportStems(stems: Stems, title: string, pickerTitle: string): Promise<number | null>;
+  /** `voiceOffDb`, `voiceLowDb`: la compensación medida al separar o importar. */
+  studioMix(parts: MixSource[], mix: Mix, voiceOffDb: number, voiceLowDb: number, gaps?: [number, number][]): Promise<string>;
+  /** Copia las pistas a una carpeta que se elige; devuelve cuántas, o null si se canceló. */
+  studioExportStems(tracks: AudioTrack[], title: string, pickerTitle: string): Promise<number | null>;
   /** Cuándo suena cada parte (se calcula leyendo las partes, un segundo, y se recuerda). */
-  studioStemActivity(stems: Stems): Promise<StemActivity>;
+  studioStemActivity(parts: MixSource[]): Promise<StemActivity>;
+  /** Elige una multipista (una carpeta, o archivos y zips) y propone qué es cada pista; null si se canceló (D-039). */
+  studioMultitrackPick(folder: boolean, title: string, filterName: string): Promise<MultitrackScan | null>;
+  /** Importa lo elegido según lo confirmado: cada pista en FLAC y la pista completa. Avance: `onMultitrackProgress`. */
+  studioMultitrackImport(scan: string, choices: { index: number; role: MultitrackRole; label: string }[], title: string): Promise<ImportedMultitrack>;
+  studioMultitrackCancel(): Promise<void>;
+  onMultitrackProgress(handler: (progress: { done: number; total: number }) => void): Promise<() => void>;
   onPrepareProgress(handler: (progress: PrepareProgress) => void): Promise<() => void>;
 
   // Planes del culto (features/plans)

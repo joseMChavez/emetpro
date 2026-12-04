@@ -47,18 +47,10 @@ pub enum Command {
     TrackTone { semitones: i8 },
     /// Con voz o sin voz (si la canción tiene versión sin voz).
     TrackVoice { voiceless: bool },
-    /// Cómo suena una parte de la pista (si la canción tiene partes, D-031).
-    TrackMix { part: MixPart, level: crate::features::studio::domain::Level },
-}
-
-/// Las partes de una pista separada.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MixPart {
-    Vocals,
-    Drums,
-    Bass,
-    Other,
+    /// Cómo suena una parte de la pista (si la canción tiene partes, D-031), por su clave: «vocals», «drums»,
+    /// «bass» u «other» en una pista separada, o el id de una pista de la multipista (D-039). La consola ignora una
+    /// clave que la canción en pantalla no tiene.
+    TrackMix { part: String, level: crate::features::studio::domain::Level },
 }
 
 /// El texto principal o, en la Biblia, la segunda versión.
@@ -93,6 +85,7 @@ impl Command {
             Command::SetBible { id } => !id.is_empty() && id.len() <= MAX_TEXT,
             Command::Show { key } => !key.is_empty() && key.len() <= MAX_TEXT,
             Command::PlanItem { id } | Command::StudioSection { id } => !id.is_empty() && id.len() <= MAX_TEXT,
+            Command::TrackMix { part, .. } => !part.is_empty() && part.len() <= 64,
             Command::GoTo { n } => (1..=10_000).contains(n),
             Command::TrackTone { semitones } => semitones.abs() <= crate::features::studio::domain::TRANSPOSE_MAX,
             Command::ShowSheet { id } => !id.is_empty() && id.len() <= 64,
@@ -201,9 +194,12 @@ mod tests {
         assert_eq!(Command::parse(r#"{"type":"trackVoice"}"#), None);
         assert_eq!(
             Command::parse(r#"{"type":"trackMix","part":"drums","level":"off"}"#),
-            Some(Command::TrackMix { part: MixPart::Drums, level: crate::features::studio::domain::Level::Off })
+            Some(Command::TrackMix { part: "drums".into(), level: crate::features::studio::domain::Level::Off })
         );
-        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"piano","level":"off"}"#), None);
+        // Una pista de una multipista, por su id (D-039); una clave vacía o enorme, no.
+        assert!(Command::parse(r#"{"type":"trackMix","part":"p3","level":"low"}"#).is_some());
+        assert_eq!(Command::parse(r#"{"type":"trackMix","part":"","level":"off"}"#), None);
+        assert_eq!(Command::parse(&format!(r#"{{"type":"trackMix","part":"{}","level":"off"}}"#, "x".repeat(65))), None);
         assert_eq!(Command::parse(r#"{"type":"trackMix","part":"bass","level":"loud"}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":0}"#), None);
         assert_eq!(Command::parse(r#"{"type":"goTo","n":-1}"#), None);

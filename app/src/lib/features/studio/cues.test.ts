@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, cueAt, partOf } from "./cues";
+import { clock, cueAt, mergeRuns } from "./cues";
 
 const runs: [number, number][] = [
   [10_000, 30_000],
@@ -7,13 +7,9 @@ const runs: [number, number][] = [
 ];
 
 describe("avisos para el músico", () => {
-  it("su parte según lo que toca", () => {
-    expect(partOf("drums")).toBe("drums");
-    expect(partOf("vocals")).toBe("vocals");
-    expect(partOf("piano")).toBe("other");
-    expect(partOf("acousticGuitar")).toBe("other");
-    expect(partOf("other")).toBeNull();
-    expect(partOf(null)).toBeNull();
+  it("dos partes suyas: cuando suena cualquiera", () => {
+    expect(mergeRuns([[[0, 10]], [[5, 20], [30, 40]], []])).toEqual([[0, 20], [30, 40]]);
+    expect(mergeRuns([])).toEqual([]);
   });
 
   it("descansa, cuenta atrás, toca y avisa que termina", () => {

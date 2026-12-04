@@ -42,6 +42,11 @@ export function toMessage(e: unknown): Message {
     case "separatorUnavailable": return { key: "error.separatorUnavailable" };
     case "separatorMissing": return { key: "error.separatorMissing" };
     case "separatorTerms": return { key: "error.separatorTerms" };
+    case "multitrackEmpty": return { key: "error.multitrackEmpty" };
+    case "multitrackTooMany": return { key: "error.multitrackTooMany", params: { max: err.max } };
+    case "multitrackBusy": return { key: "error.multitrackBusy" };
+    case "multitrackCanceled": return { key: "error.multitrackCanceled" };
+    case "multitrackFailed": return { key: "error.multitrackFailed", params: { reason: err.reason } };
     case "separatorDownload": return { key: "error.separatorDownload", params: { message: err.message } };
     case "separateFailed": return { key: "error.separateFailed", params: { reason: err.reason } };
     case "prepareFailed": return { key: "error.prepareFailed", params: { reason: err.reason } };

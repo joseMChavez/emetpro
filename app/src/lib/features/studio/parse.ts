@@ -11,6 +11,7 @@ import type { ChordLine, OrderEntry, SectionKind, SongSection } from "$lib/platf
 import { parseChordText } from "./chordpro";
 
 const KINDS: [SectionKind, RegExp][] = [
+  ["title", /^(t[ií]tulo|title|titolo)$/],
   ["preChorus", /^(pre[- ]?coro|pre[- ]?chorus|pre[- ]?ritornello|pre[- ]?estribillo)$/],
   ["chorus", /^(coro|chorus|estribillo|ritornello|refr[aá]n|refrain)$/],
   ["verse", /^(estrofa|verso|verse|strofa|stanza)$/],

@@ -2,6 +2,7 @@
 // Puro: sin Svelte ni plataforma, para probarlo con vitest.
 import type { MediaSong, OrderEntry, OutputContent, SectionKind, SongIssue, SongSection, SongSlide } from "$lib/platform/types";
 import { slideWords } from "./timeline";
+import type { RichSlide } from "$lib/features/richtext/rich";
 
 /** Una diapositiva de la canción en el orden en que se canta. `slide: null` = sección sin diapositivas (instrumental). */
 export interface Expanded {
@@ -41,7 +42,9 @@ export function slideText(slide: SongSlide | null): string {
 /** La canción lista para «Preparado», desde la primera diapositiva. Una instrumental es una diapositiva vacía. */
 export function studioContent(song: MediaSong, credit: string): OutputContent {
   const expanded = expand(song);
-  const slides = expanded.map((e) => slideText(e.slide));
+  // La diapositiva de título lleva el título de ahora (aunque se haya cambiado después de crearla).
+  const isTitle = (e: Expanded) => e.section.kind === "title" && e.slide !== null;
+  const slides = expanded.map((e) => (isTitle(e) ? song.title.trim() || slideText(e.slide) : slideText(e.slide)));
   if (slides.length === 0) return { kind: "empty" };
   // El fondo de cada sección, si alguna lo tiene: en pantalla cambia con la sección.
   const backgrounds = expanded.map((e) => e.section.background ?? null);
@@ -57,6 +60,32 @@ export function studioContent(song: MediaSong, credit: string): OutputContent {
     // Cuándo empieza cada palabra (si se marcaron): la salida ilumina la que suena (D-029).
     ...(song.mode === "track" && words.some((w) => w !== null) ? { words } : {}),
     ...(song.animation ? { animation: { ...song.animation } } : {}),
+    // Con diapositiva de título: esa va en grande y centrada; las demás, como siempre (con el estilo general).
+    ...(expanded.some(isTitle) ? { rich: expanded.map((e, i) => richSlide(slides[i], isTitle(e))) } : {}),
+  };
+}
+
+function richSlide(text: string, title: boolean): RichSlide {
+  if (title) return [{ type: "title", align: "center", runs: [{ text }] }];
+  return text ? text.split("\n").map((line) => ({ type: "body" as const, runs: [{ text: line }] })) : [];
+}
+
+/**
+ * Una canción sin letra (solo la pista o la multipista) se guarda con una diapositiva: su título, en grande y
+ * centrado. Si ya tiene orden, no se toca; las secciones de título llevan siempre el título de ahora.
+ */
+export function withTitleSlide(song: MediaSong, id: () => string = newId): MediaSong {
+  const title = song.title.trim();
+  const sections = song.sections.map((s) => (s.kind === "title" && title ? { ...s, slides: [{ id: s.slides[0]?.id ?? id(), lines: [title] }] } : s));
+  // Con letra escrita (aunque no esté en el orden) no se inventa nada: el aviso de «sin orden» lo explica.
+  const lyrics = sections.some((s) => s.kind !== "title" && s.slides.length > 0);
+  if (song.order.length > 0 || !title || lyrics) return { ...song, sections };
+  const existing = sections.find((s) => s.kind === "title");
+  const section: SongSection = existing ?? { id: id(), kind: "title", label: "", slides: [{ id: id(), lines: [title] }] };
+  return {
+    ...song,
+    sections: existing ? sections : [section, ...sections],
+    order: [{ id: id(), section: section.id, singers: [] }],
   };
 }
 
@@ -100,7 +129,7 @@ export function emptySong(id: string): MediaSong {
   };
 }
 
-export const SECTION_KINDS: SectionKind[] = ["intro", "verse", "preChorus", "chorus", "bridge", "instrumental", "interlude", "tag", "outro", "custom"];
+export const SECTION_KINDS: SectionKind[] = ["title", "intro", "verse", "preChorus", "chorus", "bridge", "instrumental", "interlude", "tag", "outro", "custom"];
 
 /**
  * Quita los tiempos que tienen errores (los de una diapositiva, o los de toda una aparición si el error es de ella),
