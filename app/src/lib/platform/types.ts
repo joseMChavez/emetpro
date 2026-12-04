@@ -422,6 +422,7 @@ export type CommandError =
   | { code: "separatorCanceled" }
   | { code: "separatorUnavailable" }
   | { code: "separatorMissing" }
+  | { code: "separatorTerms" }
   | { code: "separatorDownload"; message: string }
   | { code: "separateFailed"; reason: string }
   | { code: "prepareFailed"; reason: string }
@@ -714,7 +715,8 @@ export interface Platform {
   onWhisperProgress(handler: (progress: WhisperProgress) => void): Promise<() => void>;
   /** Separador para quitar la voz de una pista (descarga aparte, D-029). */
   studioSeparatorStatus(): Promise<SeparatorStatus>;
-  studioSeparatorDownload(): Promise<void>;
+  /** `accepted`: aceptó el aviso sobre la licencia de los pesos de htdemucs; sin eso, Rust no descarga. */
+  studioSeparatorDownload(accepted: boolean): Promise<void>;
   studioSeparatorCancel(): Promise<void>;
   studioSeparatorRemove(): Promise<void>;
   onSeparatorProgress(handler: (progress: SeparatorProgress) => void): Promise<() => void>;

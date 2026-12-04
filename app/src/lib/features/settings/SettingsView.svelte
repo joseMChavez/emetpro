@@ -321,6 +321,8 @@
       {#if !separator.status.available}
         <p class="warn small">{t("error.separatorUnavailable")}</p>
       {:else if separator.status.ready}
+        <!-- Quien ya lo descargó antes del aviso también lo ve (al descargar, lo muestra SeparatorDownload). -->
+        <p class="muted small">{t("separator.terms")}</p>
         <div class="foot">
           {#if done === "separator"}<span class="ok small">{t("settings.restored")}</span>{/if}
           <button class="btn" class:danger={confirming === "separator"} onclick={removeSeparatorCopy} disabled={separator.status.busy}>

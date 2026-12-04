@@ -52,6 +52,8 @@ pub enum CommandError {
     SeparatorUnavailable,
     /// Hace falta descargar antes el separador.
     SeparatorMissing,
+    /// Se pidió descargar el separador sin aceptar el aviso sobre la licencia de sus pesos.
+    SeparatorTerms,
     SeparatorDownload { message: String },
     SeparateFailed { reason: String },
     /// No se pudo leer la pista para prepararla.
