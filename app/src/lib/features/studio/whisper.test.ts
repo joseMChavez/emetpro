@@ -65,10 +65,30 @@ describe("letra sacada de la pista", () => {
 
   it("corta un tramo largo en sus frases, con su parte del tiempo", () => {
     const { lines } = heardLines([seg("0:18", "0:44", "Go Tell It on the Mountain, over the hills and everywhere. Go Tell It on the Mountain that Jesus Christ is born.")]);
-    expect(lines.map((l) => l.text)).toEqual(["Go Tell It on the Mountain", "Over the hills and everywhere", "Go Tell It on the Mountain that Jesus Christ is born"]);
+    // La última frase pasa de 42 letras: va en dos líneas.
+    expect(lines.map((l) => l.text)).toEqual(["Go Tell It on the Mountain", "Over the hills and everywhere", "Go Tell It on the Mountain that", "Jesus Christ is born"]);
     expect(lines[0].startMs).toBe(18_000);
     expect(lines[1].startMs).toBeGreaterThan(lines[0].startMs);
-    expect(lines[2].endMs).toBe(44_000);
+    expect(lines[3].endMs).toBe(44_000);
+  });
+
+  it("un tramo largo sin comas se corta en las pausas y antes de 42 letras, con el tiempo de sus palabras", () => {
+    // Como «Por Encima del Sol»: Whisper dio 20 s de canción sin un signo.
+    const text = "Ver cómo es en verdad una visión celestial de todo lo terrenal toda la historia se ve a la luz de la eternidad";
+    let at = 30_000;
+    const words = text.split(" ").map((w, i) => {
+      // Una pausa larga después de «celestial» (fin de frase cantada).
+      if (i === 8) at += 1500;
+      const word = { text: w, startMs: at, endMs: at + 350 };
+      at += 400;
+      return word;
+    });
+    const { lines } = heardLines([{ startMs: 30_000, endMs: at, text: ` ${text}`, noSpeech: 0, words }]);
+    expect(lines.every((l) => l.text.length <= 42)).toBe(true);
+    expect(lines[0].text).toBe("Ver cómo es en verdad una visión celestial");
+    expect(lines[1].text.startsWith("De todo lo terrenal")).toBe(true);
+    expect(lines[1].startMs).toBe(words[8].startMs);
+    expect(lines.map((l) => l.text.toLowerCase()).join(" ")).toBe(text.toLowerCase());
   });
 
   it("encuentra las estrofas por el interludio o porque empiezan igual", () => {

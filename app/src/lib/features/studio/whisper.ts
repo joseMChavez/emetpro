@@ -3,7 +3,7 @@
 //
 // 1. Limpiar: quitar lo que no es letra (marcas de música, créditos, tramos sin voz) y los bucles que Whisper se
 //    inventa en la música sola (la misma frase decenas de veces seguidas).
-// 2. Líneas: un tramo largo con varias frases se corta en sus comas y puntos.
+// 2. Líneas: un tramo largo se corta en sus comas y puntos, en las pausas entre palabras y antes de ~42 letras.
 // 3. Secciones: empieza una al haber una pausa o un tramo largo (un interludio) y al volver a sonar la primera
 //    línea de una sección anterior (cada estrofa de «Noche de paz» empieza igual).
 // 4. Borrador: encabezados («Estrofa 1:», «Coro:») y dos líneas por diapositiva; una sección que se repite igual
@@ -48,10 +48,62 @@ function tidy(text: string): string {
   return t.charAt(0).toLocaleUpperCase() + t.slice(1);
 }
 
+/** Entre palabras, una pausa así separa dos frases aunque Whisper no ponga coma. */
+const PAUSE_MS = 600;
+
+/**
+ * Un tramo largo, con el tiempo de cada palabra: se corta en las pausas, en los signos y antes de pasar de
+ * LONG_LINE. Whisper a veces da 20 s de canción sin una coma; sin esto, cada diapositiva llevaba medio minuto.
+ */
+function byWords(words: NonNullable<WhisperSegment["words"]>): HeardLine[] {
+  const lines: HeardLine[] = [];
+  let current: typeof words = [];
+  const flush = () => {
+    if (!current.length) return;
+    lines.push({ text: current.map((w) => w.text).join(" "), startMs: current[0].startMs, endMs: current[current.length - 1].endMs });
+    current = [];
+  };
+  const length = () => current.reduce((n, w) => n + w.text.length + 1, -1);
+  words.forEach((word, i) => {
+    const previous = words[i - 1];
+    const long = length() >= SHORT_PIECE;
+    if (current.length && ((long && word.startMs - previous.endMs >= PAUSE_MS) || length() + 1 + word.text.length > LONG_LINE)) flush();
+    current.push(word);
+    if (length() >= SHORT_PIECE && /[.!?;,]$/.test(word.text)) flush();
+  });
+  flush();
+  return lines;
+}
+
+/** Sin el tiempo de cada palabra: trozos parejos de hasta LONG_LINE, con el tiempo repartido según su largo. */
+function wrap(line: HeardLine): HeardLine[] {
+  if (line.text.length <= LONG_LINE) return [line];
+  const words = line.text.split(/\s+/);
+  const parts = Math.ceil(line.text.length / LONG_LINE);
+  const target = line.text.length / parts;
+  const pieces: string[] = [];
+  let piece = "";
+  for (const word of words) {
+    if (piece && piece.length + 1 + word.length > target + 6 && pieces.length < parts - 1) {
+      pieces.push(piece);
+      piece = word;
+    } else piece = piece ? `${piece} ${word}` : word;
+  }
+  if (piece) pieces.push(piece);
+  const span = line.endMs - line.startMs;
+  let at = 0;
+  return pieces.map((text) => {
+    const startMs = line.startMs + Math.round((span * at) / line.text.length);
+    at += text.length + 1;
+    return { text, startMs, endMs: line.startMs + Math.round((span * Math.min(at, line.text.length)) / line.text.length) };
+  });
+}
+
 /** Corta un tramo largo en sus frases, repartiendo su tiempo según el largo de cada una. */
 function split(segment: WhisperSegment): HeardLine[] {
   const text = segment.text.trim();
   if (text.length <= LONG_LINE) return [{ text, startMs: segment.startMs, endMs: segment.endMs }];
+  if (segment.words?.length) return byWords(segment.words);
   const pieces: string[] = [];
   for (const piece of text.split(/(?<=[.!?;,])\s+/)) {
     if (pieces.length > 0 && piece.length < SHORT_PIECE) pieces[pieces.length - 1] += ` ${piece}`;
@@ -59,10 +111,10 @@ function split(segment: WhisperSegment): HeardLine[] {
   }
   const span = segment.endMs - segment.startMs;
   let at = 0;
-  return pieces.map((piece) => {
+  return pieces.flatMap((piece) => {
     const startMs = segment.startMs + Math.round((span * at) / text.length);
     at += piece.length + 1;
-    return { text: piece, startMs, endMs: segment.startMs + Math.round((span * Math.min(at, text.length)) / text.length) };
+    return wrap({ text: piece, startMs, endMs: segment.startMs + Math.round((span * Math.min(at, text.length)) / text.length) });
   });
 }
 
