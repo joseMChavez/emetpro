@@ -23,18 +23,32 @@ describe("canción sin letra", () => {
     expect(content.rich).toEqual([[{ type: "title", align: "center", runs: [{ text: "Way Maker" }] }]]);
   });
 
-  it("con letra no se inventa nada, y sin título tampoco", () => {
+  it("con letra, la portada va primero; sin orden o sin título no se inventa nada", () => {
     const withLyrics = song("Way Maker", {
+      artist: "Sinach",
       sections: [{ id: "v", kind: "verse", label: "", slides: [{ id: "a", lines: ["Aquí estás"] }] }],
       order: [{ id: "e", section: "v" }],
     });
-    expect(withTitleSlide(withLyrics, id)).toEqual(withLyrics);
+    const ready = withTitleSlide(withLyrics, id);
+    expect(ready.order).toHaveLength(2);
+    expect(ready.order[1]).toEqual(withLyrics.order[0]);
+    const cover = ready.sections.find((s) => s.id === ready.order[0].section)!;
+    expect(cover.kind).toBe("title");
+    expect(cover.slides[0].lines).toEqual(["Way Maker", "Sinach"]);
+    // Guardarla otra vez no añade otra.
+    expect(withTitleSlide(ready, id)).toEqual(ready);
     // La letra escrita sin orden sigue avisando de que el orden está vacío.
     expect(withTitleSlide({ ...withLyrics, order: [] }, id).order).toEqual([]);
     expect(withTitleSlide(song("  "), id).order).toEqual([]);
-    // Las canciones con letra no cambian en pantalla.
-    const content = studioContent(withLyrics, "");
-    expect(content.kind === "text" && content.rich).toBeFalsy();
+    // En pantalla: el título en grande y el autor debajo; la letra, como siempre.
+    const content = studioContent(ready, "");
+    if (content.kind !== "text") throw new Error("debería ser texto");
+    expect(content.slides).toEqual(["Way Maker\nSinach", "Aquí estás"]);
+    expect(content.rich?.[0]).toEqual([
+      { type: "title", align: "center", runs: [{ text: "Way Maker" }] },
+      { type: "subtitle", align: "center", runs: [{ text: "Sinach" }] },
+    ]);
+    expect(content.rich?.[1]).toEqual([{ type: "body", runs: [{ text: "Aquí estás" }] }]);
   });
 
   it("la diapositiva de título sigue al título si se cambia", () => {
@@ -60,5 +74,44 @@ describe("canción sin letra", () => {
       { type: "body", runs: [{ text: "Aquí estás" }] },
       { type: "body", runs: [{ text: "obrando" }] },
     ]);
+  });
+});
+
+describe("portada con la pista", () => {
+  const timing = (startMs: number) => ({ startMs, slides: [] });
+  function track(intro: number | null, verse: number, introSlides = 0): MediaSong {
+    return song("Way Maker", {
+      mode: "track",
+      sections: [
+        { id: "i", kind: "intro", label: "", slides: introSlides ? [{ id: "x", lines: ["Oh"] }] : [] },
+        { id: "v", kind: "verse", label: "", slides: [{ id: "a", lines: ["Aquí estás"] }] },
+      ],
+      order: [
+        ...(intro === null ? [] : [{ id: "ei", section: "i", timing: timing(intro) }]),
+        { id: "ev", section: "v", timing: timing(verse) },
+      ],
+    });
+  }
+  const starts = (s: MediaSong) => s.order.map((e) => e.timing?.startMs ?? null);
+
+  it("se ve desde el comienzo hasta lo primero que suena", () => {
+    expect(starts(withTitleSlide(track(null, 8000), id))).toEqual([0, 8000]);
+  });
+
+  it("una introducción instrumental en 0 le cede sus primeros segundos", () => {
+    expect(starts(withTitleSlide(track(0, 12000), id))).toEqual([0, 3000, 12000]);
+    // Una introducción corta: hasta un segundo antes de la letra.
+    expect(starts(withTitleSlide(track(0, 2500), id))).toEqual([0, 1500, 2500]);
+    // Y es estable: guardarla otra vez no la mueve más.
+    const once = withTitleSlide(track(0, 12000), id);
+    expect(starts(withTitleSlide(once, id))).toEqual([0, 3000, 12000]);
+  });
+
+  it("si la letra empieza enseguida, la portada no se cronometra (se ve hasta darle a reproducir)", () => {
+    expect(starts(withTitleSlide(track(null, 500), id))).toEqual([null, 500]);
+    // Una introducción con letra en pantalla no se recorta.
+    expect(starts(withTitleSlide(track(0, 12000, 1), id))).toEqual([null, 0, 12000]);
+    // Ni una instrumental demasiado corta.
+    expect(starts(withTitleSlide(track(0, 1500), id))).toEqual([null, 0, 1500]);
   });
 });

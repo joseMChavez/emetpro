@@ -134,8 +134,10 @@ export function alignSlides(expanded: Expanded[], words: HeardWord[], onsets: nu
   const owner: number[] = [];
   const indexInSlide: number[] = [];
   const expectedWords: string[] = [];
+  // La portada (título y autor) no se canta: si el título sale en la letra, no debe quedarse con esas palabras.
+  const cover = (k: number) => expanded[k].section.kind === "title";
   const counts = expanded.map((e, k) => {
-    const list = e.slide ? slideWords(e.slide.lines) : [];
+    const list = e.slide && !cover(k) ? slideWords(e.slide.lines) : [];
     list.forEach((w, i) => {
       expectedWords.push(w);
       owner.push(k);
@@ -220,10 +222,13 @@ export function alignSlides(expanded: Expanded[], words: HeardWord[], onsets: nu
     }
   }
 
-  // Instrumentales: la del comienzo, en 0; las demás, un segundo después de la última palabra cantada antes.
+  // Instrumentales: la del comienzo, en 0; las demás, un segundo después de la última palabra cantada antes. La
+  // portada la coloca withTitleSlide al guardar.
+  const opening = expanded.findIndex((_, k) => !cover(k));
   expanded.forEach((e, k) => {
+    if (cover(k)) return;
     if (e.slide && counts[k] > 0) return;
-    if (k === 0) raw[k] = 0;
+    if (k === opening) raw[k] = 0;
     else {
       const sung = [...Array(k).keys()].reverse().find((p) => lastEnd[p] !== null);
       const next = raw.slice(k + 1).find((t) => t !== null);

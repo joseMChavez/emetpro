@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import heard from "./fixtures/noche-de-paz.json";
 import { alignSlides, alignWords, applySync, heardWords, LEAD_MS, similarity } from "./sync";
 import { parseLyrics } from "./parse";
-import { expand } from "./song";
+import { expand, withTitleSlide } from "./song";
 import type { MediaSong, WhisperSegment } from "$lib/platform/types";
 
 // «Noche de paz» (Federico Fliedner, dominio público), como la cantan en la grabación: dos líneas por diapositiva.
@@ -89,6 +89,21 @@ describe("sincronización automática", () => {
       expect(starts).toEqual([...starts].sort((a, b) => a - b));
     });
   }
+
+  it("la portada no se queda con el título cantado y se ve hasta la primera estrofa", () => {
+    // «Noche de paz» se canta en la letra: la portada no debe llevarse esas palabras.
+    let n = 0;
+    const covered = withTitleSlide(song(), () => `c${n++}`);
+    const rows = expand(covered);
+    const plain = alignSlides(expand(song()), heardWords(heard.voz.segments as WhisperSegment[]), heard.voz.onsets);
+    const result = alignSlides(rows, heardWords(heard.voz.segments as WhisperSegment[]), heard.voz.onsets);
+    expect(result.starts[0]).toBeNull();
+    expect(result.starts.slice(1)).toEqual(plain.starts);
+    expect(result.total).toBe(plain.total);
+    const synced = withTitleSlide(applySync(covered, rows, result.starts), () => `c${n++}`);
+    expect(synced.order[0].timing?.startMs).toBe(0);
+    expect(synced.order[1].timing!.startMs).toBeGreaterThan(1000);
+  });
 
   it("las marcas a mano se quedan; las automáticas se pueden rehacer", () => {
     const base = song();
