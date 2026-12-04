@@ -11,6 +11,8 @@ import { expand, trackPath, type Expanded } from "./song";
 import { activeWord, nextStart, slideRanges, slideStarts, step, type Range } from "./timeline";
 import { studio } from "./library.svelte";
 import { gapsFor, hasSingers, type Run } from "./voices";
+import { practiceRate } from "./practice.svelte";
+import { rehearsing } from "$lib/core/mode.svelte";
 
 export const onScreen = $state({
   /** La canción de Media Studio en pantalla, o null. */
@@ -304,8 +306,8 @@ export function follow(content: OutputContent) {
   const play = autoplay !== null && autoplay === song?.id;
   if (play) autoplay = null;
   if (!hasTrack(song)) return;
-  // En pantalla siempre a la velocidad real (el editor la baja para sincronizar con calma).
-  player.setRate(1);
+  // En pantalla a la velocidad real (el editor la baja para sincronizar con calma), salvo en ensayo (D-040).
+  player.setRate(practiceRate(rehearsing()));
   // La misma canción enviada otra vez (en pausa o ya terminada): suena desde la diapositiva enviada.
   if (!changed) {
     if (play && trackReady() && !player.playing) {

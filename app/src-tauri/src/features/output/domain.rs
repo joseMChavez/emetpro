@@ -404,6 +404,20 @@ impl OutputContent {
     }
 }
 
+/// Cómo se está usando la app (D-040). Lo elige el operador; no hay horarios: un culto puede alargarse. Al abrir la
+/// app siempre es `Normal`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    Normal,
+    /// Culto: la computadora no se bloquea ni se apaga la pantalla; todo lo demás como siempre.
+    Service,
+    /// Ensayo (también la práctica de cada músico en su casa): tampoco se bloquea, y nada llega a la pantalla del
+    /// templo ni a la transmisión. Lo hace cumplir Rust: la salida no se abre y OBS no recibe nada.
+    Rehearsal,
+}
+
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputState {
@@ -411,11 +425,25 @@ pub struct OutputState {
     pub monitor_name: Option<String>,
     pub content: OutputContent,
     pub style: OutputStyle,
+    pub mode: Mode,
+    /// La computadora no se bloqueará (lo pidió el modo y el sistema lo aceptó).
+    pub awake: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_modo_empieza_normal_y_viaja_con_su_nombre() {
+        let state = OutputState::default();
+        assert_eq!(state.mode, Mode::Normal);
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["mode"], "normal");
+        assert_eq!(json["awake"], false);
+        assert_eq!(serde_json::from_str::<Mode>("\"rehearsal\"").unwrap(), Mode::Rehearsal);
+        assert_eq!(serde_json::to_value(Mode::Service).unwrap(), "service");
+    }
 
     #[test]
     pub fn estilo_con_y_sin_logo() {

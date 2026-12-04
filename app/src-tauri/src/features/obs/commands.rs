@@ -3,6 +3,15 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{client, obs_failed, ObsState};
 use crate::core::error::CommandError;
+use crate::features::output::OutputStore;
+
+/// En modo ensayo nada llega a la transmisión (D-040), aunque la interfaz se equivoque y lo pida.
+fn not_rehearsing(app: &AppHandle) -> Result<(), CommandError> {
+    if app.state::<OutputStore>().rehearsing() {
+        return Err(CommandError::Rehearsal);
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn obs_detect() -> client::Detection {
@@ -71,11 +80,13 @@ pub async fn obs_set_scene(state: State<'_, ObsState>, scene: String) -> Result<
 
 #[tauri::command]
 pub async fn obs_show_text(
+    app: AppHandle,
     state: State<'_, ObsState>,
     source: String,
     text: String,
     credit: String,
 ) -> Result<client::TextShown, CommandError> {
+    not_rehearsing(&app)?;
     let guard = state.0.read().await;
     let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
     client::show_text(client, &source, &text, &credit).await.map_err(obs_failed)
@@ -129,6 +140,7 @@ const MAX_SCREEN_BYTES: usize = 40 * 1024 * 1024;
 /// cambió de nombre) y se borran las anteriores.
 #[tauri::command]
 pub async fn obs_show_screen(app: AppHandle, state: State<'_, ObsState>, request: Request<'_>) -> Result<(), CommandError> {
+    not_rehearsing(&app)?;
     let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_ascii_lowercase);
     let ext = header("x-ext").filter(|e| SCREEN_EXTENSIONS.contains(&e.as_str())).ok_or_else(|| CommandError::Obs { message: "formato de imagen no admitido".into() })?;
     let switch = header("x-switch").as_deref() == Some("1");
@@ -172,7 +184,8 @@ pub async fn obs_set_destination(state: State<'_, ObsState>, server: String, key
 }
 
 #[tauri::command]
-pub async fn obs_start_stream(state: State<'_, ObsState>) -> Result<(), CommandError> {
+pub async fn obs_start_stream(app: AppHandle, state: State<'_, ObsState>) -> Result<(), CommandError> {
+    not_rehearsing(&app)?;
     let guard = state.0.read().await;
     let client = guard.as_ref().ok_or(CommandError::ObsNotConnected)?;
     client.streaming().start().await.map_err(obs_failed)

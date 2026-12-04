@@ -7,6 +7,8 @@ use serde::Serialize;
 #[serde(tag = "code", rename_all = "camelCase")]
 pub enum CommandError {
     MonitorDisconnected,
+    /// En modo ensayo no se abre la pantalla del templo ni se manda nada a la transmisión (D-040).
+    Rehearsal,
     FileMissing { path: String },
     InvalidContent,
     InvalidBible { file: String, reason: String },

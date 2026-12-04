@@ -1,5 +1,7 @@
 <script lang="ts">
   // Editor de una canción de Media Studio (D-029). La vista previa es «Preparado» de la consola, como en Textos.
+  import { practiceRate } from "./practice.svelte";
+  import { rehearsing } from "$lib/core/mode.svelte";
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
@@ -772,7 +774,8 @@
     const live = onScreen.song;
     const liveTrack = live !== null && player.path === onScreen.path;
     if (ownTrack && !liveTrack) player.pause();
-    player.setRate(1);
+    // La canción en pantalla sigue a su velocidad: la real o, en ensayo, la de práctica (D-040).
+    player.setRate(liveTrack ? practiceRate(rehearsing()) : 1);
     // Fuera del editor, el tono es el de la canción en pantalla (si es esta pista) o el original.
     if (ownTrack) player.setTranspose(liveTrack ? (live?.transpose ?? 0) : 0);
     onclose(saved);

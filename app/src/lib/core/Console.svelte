@@ -40,6 +40,10 @@
   import { changedParts, sameMix, songMix, songParts } from "$lib/features/studio/mix";
   import { partName } from "$lib/features/studio/partname";
   import Fold from "$lib/core/Fold.svelte";
+  import ModeSwitch from "$lib/core/ModeSwitch.svelte";
+  import PracticePanel from "$lib/features/studio/PracticePanel.svelte";
+  import { practice, practiceRate, withPracticeInstrument } from "$lib/features/studio/practice.svelte";
+  import { rehearsing, syncMode } from "$lib/core/mode.svelte";
   import { workspace } from "$lib/core/workspace.svelte";
   import { player as studioPlayer } from "$lib/features/studio/player.svelte";
   import { studio as studioLibrary } from "$lib/features/studio/library.svelte";
@@ -52,7 +56,9 @@
 
   let monitors = $state<MonitorInfo[]>([]);
   let selectedIndex = $state<number | null>(null);
-  let output = $state<OutputState>({ open: false, monitorName: null, content: { kind: "empty" }, style: DEFAULT_STYLE });
+  let output = $state<OutputState>({ open: false, monitorName: null, content: { kind: "empty" }, style: DEFAULT_STYLE, mode: "normal", awake: false });
+  // El modo (normal, culto o ensayo) llega con el estado de la salida (D-040).
+  $effect(() => syncMode(output));
   let prepared = $state<OutputContent>({ kind: "empty" });
   let error = $state<Message | null>(null);
   /** El panel de mensajes al remoto, bajo su botón de la barra de arriba. */
@@ -240,7 +246,8 @@
     // Una canción de Media Studio con pista empieza a sonar al llegar a la pantalla, como un video (D-029).
     armAutoplay(content);
     if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
-    if (!output.open && selectedIndex !== null) output = await platform.openOutput(selectedIndex);
+    // En ensayo no se abre la pantalla del templo (Rust tampoco lo permitiría): se ve solo en la consola.
+    if (!output.open && selectedIndex !== null && !rehearsing()) output = await platform.openOutput(selectedIndex);
     // Un temporizador preparado empieza a contar al llegar a la pantalla.
     if (content.kind === "timer") content = startTimer(content);
     beforeBlack = null;
@@ -465,10 +472,20 @@
 
   // Lo que toca la banda en vivo se quita (o suaviza) de la pista en todas las canciones (D-032); la voz, solo donde
   // cantan los presentes si en el ensayo se preparó quién canta (D-033).
+  // En ensayo, quien practica quita también su instrumento (D-040).
   $effect(() => {
-    const band = bandInstruments();
+    const band = withPracticeInstrument(bandInstruments(), rehearsing());
     const voices = bandVoices();
     untrack(() => setBand(band, voices));
+  });
+
+  // La velocidad de práctica, solo en ensayo; al salir de él, la real.
+  $effect(() => {
+    const rate = practiceRate(rehearsing());
+    untrack(() => {
+      // Solo si lo que suena es la canción en pantalla (el editor maneja su propia velocidad).
+      if (studioOnScreen.song && studioPlayer.path === studioOnScreen.path) studioPlayer.setRate(rate);
+    });
   });
 
   // La canción en pantalla se cambió en el editor: sus tiempos y quién canta valen al momento (D-033).
@@ -549,6 +566,13 @@
 
   // ---- Resúmenes de los bloques plegables de «En pantalla» (se leen sin abrirlos) ----
 
+  let practiceText = $derived(
+    [
+      practice.rate !== 1 ? `${Math.round(practice.rate * 100)} %` : "",
+      practice.instrument ? t(`band.instrument.${practice.instrument}`) : "",
+      practice.click ? t("practice.click") : "",
+    ].filter(Boolean).join(" · ") || t("practice.none"),
+  );
   let toneText = $derived(
     studioPlayer.transpose === 0
       ? t("studio.tone.original")
@@ -572,11 +596,16 @@
 <div class="app">
   <header class="topbar">
     <div class="brand"><img src="/favicon.svg" alt="" />EmetPro</div>
+    <ModeSwitch onchange={(o) => (output = o)} onerror={(e) => (error = toMessage(e))} />
 
-    <p class="status" class:on={output.open} role="status">
-      <span class="dot" aria-hidden="true"></span>
-      {output.open ? t("status.live", { monitor: output.monitorName ?? "" }) : t("status.closed")}
-    </p>
+    {#if output.mode === "rehearsal"}
+      <p class="status warn" role="status"><span class="dot" aria-hidden="true"></span>{t("mode.rehearsalStatus")}</p>
+    {:else}
+      <p class="status" class:on={output.open} role="status">
+        <span class="dot" aria-hidden="true"></span>
+        {output.open ? t("status.live", { monitor: output.monitorName ?? "" }) : t("status.closed")}
+      </p>
+    {/if}
     <!-- Una canción sigue sonando con otra cosa en pantalla: se ve y se para desde cualquier pestaña. -->
     <BehindTrack compact />
     {#if obs.connected && obs.status}
@@ -602,6 +631,7 @@
       </div>
     {/if}
 
+    {#if output.mode !== "rehearsal"}
     <div class="output-controls">
       <label class="inline">
         <span class="muted small">{t("topbar.output")}</span>
@@ -634,6 +664,7 @@
       {/if}
       <button class="btn urgent" onclick={() => send({ kind: "empty" })} disabled={busy || output.content.kind === "empty"}>✕ {t("live.clear")}</button>
     </div>
+    {/if}
   </header>
 
   {#if outputMonitorLost || error || storage.error || storage.problem || chatIncoming.length > 0 || chatState.claims.length > 0 || gone().length > 0}
@@ -815,7 +846,7 @@
         <div class="top">
           <div class="screen live">
             <OutputView content={output.content} style={output.style} preview animated={stageTab === "live" && !expanded} playing={stageTab === "live" && !expanded && output.open} follow={videoTime} word={wordOnScreen(output.content)} marking={markTool.on} onmark={(part, from, to) => markWords("live", part, from, to)} onunplayable={(path) => (unplayable = path)} />
-            <span class="screen-tag live">{output.open ? t("live.badge") : t("live.closedBadge")}</span>
+            <span class="screen-tag live">{output.mode === "rehearsal" ? t("mode.rehearsal") : output.open ? t("live.badge") : t("live.closedBadge")}</span>
           </div>
           <div class="side">
             {#if livePosition}
@@ -847,7 +878,8 @@
           </div>
         </div>
         {@render videoFix(output.content)}
-        {#if !output.open}<p class="muted small">{t(selected ? "live.autoOpenHint" : "live.closedHint")}</p>{/if}
+        {#if output.mode === "rehearsal"}<p class="muted small">{t("mode.rehearsalHint")}</p>
+        {:else if !output.open}<p class="muted small">{t(selected ? "live.autoOpenHint" : "live.closedHint")}</p>{/if}
 
         <!-- Lo que se toca poco, plegado: cada bloque dice cómo está sin abrirlo (D-034). -->
         {#if (livePosition && (livePosition.total ?? 0) > 1) || studioOnScreen.song}
@@ -858,6 +890,11 @@
               <SlideStrip content={output.content} style={output.style} tone="live" layout={settings.slideView} pages={livePosition.total} disabled={busy} onselect={goLive} />
               <p class="muted small keys-hint">{t("live.keysHint")}</p>
             {/if}
+          </Fold>
+        {/if}
+        {#if studioTrackReady() && output.mode === "rehearsal"}
+          <Fold id="practice" title={t("practice.title")} summary={practiceText} changed={practice.rate !== 1 || practice.instrument !== null || practice.click}>
+            <PracticePanel />
           </Fold>
         {/if}
         {#if studioTrackReady()}
@@ -897,7 +934,7 @@
       <div class="dock-part">
         <div class="mini screen live"><OutputView content={output.content} style={output.style} preview playing={expanded && output.open} follow={videoTime} /></div>
         <div class="dock-info">
-          <span class="badge" class:on={output.open}>{output.open ? t("live.badge") : t("live.closedBadge")}</span>
+          <span class="badge" class:on={output.open}>{output.mode === "rehearsal" ? t("mode.rehearsal") : output.open ? t("live.badge") : t("live.closedBadge")}</span>
           <span class="small"><strong>{describe(output.content)}</strong></span>
         </div>
         {#if livePosition}
