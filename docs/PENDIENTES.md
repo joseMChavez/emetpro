@@ -6,7 +6,7 @@ Ideas acordadas que todavía no se hacen. Cuando una se decide, pasa a [DECISION
 
 ### Media Studio (D-029), ideas tomadas de StemKit
 
-[StemKit](https://github.com/danielravina/stemkit) (MIT) separa una canción en pistas por instrumento y la reproduce como una mesa de mezclas. Ya se tomaron el cambio de tono (0.11.1), la detección de la tonalidad, sacar la letra con Whisper, quitar la voz con htdemucs y la sincronización automática («Preparar con la pista», ver D-029). Falta, en este orden sugerido:
+[StemKit](https://github.com/danielravina/stemkit) (MIT) separa una canción en pistas por instrumento y la reproduce como una mesa de mezclas. Ya se tomaron el cambio de tono (0.11.1), la detección de la tonalidad, sacar la letra con Whisper, quitar la voz con htdemucs (sus pesos no son MIT: se descarga bajo la responsabilidad del usuario, D-029) y la sincronización automática («Preparar con la pista», ver D-029). Falta, en este orden sugerido:
 
 1. **Palabra activa automática**: los tiempos de cada palabra ya están; falta escribirlos en las líneas para que la palabra que se canta se resalte sola.
 2. **Voz guía**: guardar también la voz separada y subirla o bajarla en vivo (hoy solo se elige con voz o sin voz).

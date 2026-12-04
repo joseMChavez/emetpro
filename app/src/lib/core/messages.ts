@@ -41,6 +41,7 @@ export function toMessage(e: unknown): Message {
     case "separatorCanceled": return { key: "error.separatorCanceled" };
     case "separatorUnavailable": return { key: "error.separatorUnavailable" };
     case "separatorMissing": return { key: "error.separatorMissing" };
+    case "separatorTerms": return { key: "error.separatorTerms" };
     case "multitrackEmpty": return { key: "error.multitrackEmpty" };
     case "multitrackTooMany": return { key: "error.multitrackTooMany", params: { max: err.max } };
     case "multitrackBusy": return { key: "error.multitrackBusy" };
