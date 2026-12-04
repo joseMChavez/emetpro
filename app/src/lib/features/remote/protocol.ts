@@ -2,7 +2,7 @@
 // Este archivo no importa nada de Tauri: lo usa también la página del teléfono, que corre en un navegador.
 import type { BoardMessage } from "./board";
 import type { MarkColor, MarkPart, MarkStyle } from "$lib/features/marks/marks";
-import type { Level, Mix, MusicalKey, StemActivity } from "$lib/platform/types";
+import type { Level, Mix, MusicalKey, SongBeat, StemActivity } from "$lib/platform/types";
 import type { Part } from "$lib/features/studio/mix";
 
 /** Órdenes del teléfono. Deben coincidir con `domain::Command` del backend. */
@@ -145,6 +145,10 @@ export interface RemoteStudio {
   sections: { id: string; name: string; current: boolean }[];
   /** Los acordes (D-036), si la canción los tiene. */
   chords?: RemoteChords | null;
+  /** El pulso de la pista (D-037), para el clic y la cuenta del músico; null sin pulso o sin pista. */
+  beat?: SongBeat | null;
+  /** Dónde empieza cada sección en la pista (ms, en orden), para anunciarla un compás antes (D-038). */
+  starts?: number[];
   /**
    * Se puso otra cosa en pantalla y la canción sigue sonando: su título. `asking`: todavía no se eligió entre
    * terminarla o dejarla de fondo; `soft`: suena de fondo, más suave.
