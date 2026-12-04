@@ -11,6 +11,11 @@
   import { ALL, FIXED_ROLES, fitToVoice, isFixed } from "$lib/features/studio/voices";
   import { chordAt } from "$lib/features/studio/chordchart";
   import { displayChord, type ChordNotation } from "$lib/features/studio/chordpro";
+  import { beatAt } from "$lib/features/studio/click";
+  import { i18n } from "$lib/i18n/index.svelte";
+  import { ADVANCE_RANGE, DEFAULT_AUDIO, MusicianAudio, type AudioSettings } from "./musicianaudio";
+  import { TrackClock } from "./trackclock";
+  import { announceTimes, countIns } from "./guide";
 
   let {
     status,
@@ -227,6 +232,73 @@
   let chart = $derived(chartId ? (chords?.sections[chartId] ?? null) : null);
   let lit = $derived(at.now >= 0 && timeline[at.now][1] === chartId ? { line: timeline[at.now][2], mark: timeline[at.now][3] } : null);
   let instrument = $derived(chat?.instrument ?? null);
+
+  // Sonido en sus auriculares (D-038): clic, cuenta antes de entrar y voz guía, puestos por el teléfono.
+  const AUDIO_STORAGE = "emetpro-remote-audio";
+  let audioSettings = $state<AudioSettings>(readAudio());
+  let audioOn = $state(false);
+
+  function readAudio(): AudioSettings {
+    try {
+      const saved = JSON.parse(localStorage.getItem(AUDIO_STORAGE) ?? "null");
+      return saved && typeof saved === "object" ? { ...DEFAULT_AUDIO, ...saved } : { ...DEFAULT_AUDIO };
+    } catch {
+      return { ...DEFAULT_AUDIO };
+    }
+  }
+
+  function setAudio(patch: Partial<AudioSettings>) {
+    audioSettings = { ...audioSettings, ...patch };
+    try {
+      localStorage.setItem(AUDIO_STORAGE, JSON.stringify(audioSettings));
+    } catch {
+      // Sin almacenamiento: vale mientras la página siga abierta.
+    }
+  }
+
+  // El reloj de la pista para el sonido: no da un tirón con cada publicación de la consola.
+  const trackClock = new TrackClock();
+  $effect(() => {
+    const st = status?.studio;
+    trackClock.update(st?.ms ?? 0, st?.playing === true, performance.now());
+  });
+  let beatGrid = $derived(studio?.playing !== null ? (studio?.beat ?? null) : null);
+  let counts = $derived(beatGrid && runs ? countIns(beatGrid, runs.map((r) => r[0])) : new Map<number, number>());
+  let announces = $derived(announceTimes(beatGrid, studio?.starts ?? []));
+  /** El número de la cuenta que toca ahora (se ve grande aunque no suene). */
+  let counting = $derived.by(() => {
+    if (!beatGrid || !anchor.playing || counts.size === 0) return null;
+    return counts.get(beatAt(beatGrid, position).index) ?? null;
+  });
+  // Lo que ya está programado se rehace al cambiar los ajustes o la cuenta.
+  let audioVersion = 0;
+  const audio = new MusicianAudio({
+    position: () => ({ ms: trackClock.position(performance.now()), playing: trackClock.isPlaying, epoch: trackClock.epoch }),
+    beat: () => beatGrid,
+    counts: () => counts,
+    announcements: () => announces,
+    nextName: () => studio?.next ?? null,
+    settings: () => audioSettings,
+    version: () => audioVersion,
+    lang: () => i18n.locale,
+  }, (running) => (audioRunning = running));
+  /** El sistema no lo dejó sonar o lo suspendió (iPhone): hace falta otro toque. */
+  let audioRunning = $state(true);
+  $effect(() => {
+    void counts;
+    void JSON.stringify(audioSettings);
+    audioVersion++;
+    audio.apply();
+  });
+  onMount(() => () => audio.disable());
+
+  function toggleAudio() {
+    if (audio.on) audio.disable();
+    else audio.enable();
+    audioOn = audio.on;
+    // Lo que diga el sistema en un momento (en iPhone, reanudar tarda un poco).
+    setTimeout(() => (audioRunning = !audio.on || audio.running), 400);
+  }
 </script>
 
 <section class="card musician">
@@ -261,6 +333,9 @@
     </div>
   {/if}
 
+  {#if counting !== null}
+    <div class="count" role="status" aria-live="assertive"><strong>{counting}</strong><span>{t("audio.countHint")}</span></div>
+  {/if}
   {#if part === "vocals" && voices && roleId && runs?.length === 0}
     <div class="cue rest" role="status"><strong>{t("cue.notInSong")}</strong></div>
   {:else if cue && runs}
@@ -348,6 +423,37 @@
   {#if studio?.mix}
     <PhoneMixer mix={studio.mix} mixing={studio.mixing} {online} {command} />
   {/if}
+  <div class="audio">
+    <div class="audio-head">
+      <strong>{t("audio.title")}</strong>
+      <button class="btn" class:primary={!audioOn} aria-pressed={audioOn} onclick={toggleAudio}>{audioOn ? t("audio.off") : t("audio.on")}</button>
+    </div>
+    <p class="muted small">{t("audio.hint")}</p>
+    {#if audioOn}
+      <div class="audio-head">
+        <button class="btn" onclick={() => audio.test()}>{t("audio.test")}</button>
+        {#if !audioRunning}<button class="btn primary" onclick={() => (audio.resume(), setTimeout(() => (audioRunning = audio.running), 400))}>{t("audio.resume")}</button>{/if}
+      </div>
+      {#if !audioRunning}<p class="notice small">{t("audio.suspended")}</p>{/if}
+      <p class="muted small">{t("audio.testHint")}</p>
+    {/if}
+    <div class="audio-options">
+      <label><input type="checkbox" checked={audioSettings.click} onchange={(e) => setAudio({ click: e.currentTarget.checked })} /> {t("audio.click")}</label>
+      <label><input type="checkbox" checked={audioSettings.count} onchange={(e) => setAudio({ count: e.currentTarget.checked })} /> {t("audio.count")}</label>
+      <label><input type="checkbox" checked={audioSettings.voice} onchange={(e) => setAudio({ voice: e.currentTarget.checked })} /> {t("audio.voice")}</label>
+    </div>
+    <label class="audio-slider">
+      <span class="muted small">{t("audio.volume")}</span>
+      <input type="range" min="0" max="1" step="0.05" value={audioSettings.volume} oninput={(e) => setAudio({ volume: +e.currentTarget.value })} />
+    </label>
+    <label class="audio-slider">
+      <span class="muted small">{t("audio.advance", { ms: audioSettings.advanceMs })}</span>
+      <input type="range" min={ADVANCE_RANGE.min} max={ADVANCE_RANGE.max} step={ADVANCE_RANGE.step} value={audioSettings.advanceMs} oninput={(e) => setAudio({ advanceMs: +e.currentTarget.value })} />
+    </label>
+    <p class="muted small">{t("audio.advanceHint")}</p>
+    {#if studio && studio.playing !== null && !studio.beat}<p class="notice small">{t("audio.noBeat")}</p>{/if}
+    {#if audioOn}<p class="muted small">{t("audio.keepAwake")}</p>{/if}
+  </div>
 </section>
 
 {#if picking}
@@ -408,6 +514,15 @@
   .notation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .notation .btn { min-height: 36px; padding: 0 12px; }
   .notation .btn[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 750; }
+  .count { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 14px; border: 2px solid var(--live); background: var(--live-soft); }
+  .count strong { font-size: 72px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .audio { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); }
+  .audio-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .audio-head .btn { min-height: 44px; }
+  .audio-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .audio-options label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
+  .audio-slider { display: flex; flex-direction: column; gap: 2px; }
+  .audio-slider input { width: 100%; }
   .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 55%); }
   .sheet { width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
