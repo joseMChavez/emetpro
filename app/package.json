@@ -1,6 +1,6 @@
 {
   "name": "emetpro",
-  "version": "0.13.9",
+  "version": "0.13.10",
   "description": "EmetPro: projection and live streaming for churches",
   "type": "module",
   "scripts": {

@@ -71,9 +71,9 @@ export const tauriPlatform: Platform = {
     }),
   onWhisperProgress: (handler) => listen<WhisperProgress>("whisper-progress", (event) => handler(event.payload)),
   studioSeparatorStatus: () => invoke("plugin:studio|studio_separator_status"),
-  studioSeparatorDownload: (accepted) => invoke("plugin:studio|studio_separator_download", { accepted }),
+  studioSeparatorDownload: (accepted, six) => invoke("plugin:studio|studio_separator_download", { accepted, six }),
   studioSeparatorCancel: () => invoke("plugin:studio|studio_separator_cancel"),
-  studioSeparatorRemove: () => invoke("plugin:studio|studio_separator_remove"),
+  studioSeparatorRemove: (six) => invoke("plugin:studio|studio_separator_remove", { six }),
   onSeparatorProgress: (handler) => listen<SeparatorProgress>("separator-progress", (event) => handler(event.payload)),
   studioPrepare: (path, names, language, prompt, listenTo, separate) =>
     invoke("plugin:studio|studio_prepare", { path, names, language, prompt, listen: listenTo, separate }),

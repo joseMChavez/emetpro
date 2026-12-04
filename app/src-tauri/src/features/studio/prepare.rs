@@ -24,8 +24,9 @@ pub enum Step {
 pub struct Prepared {
     /// Lo que se oyó, con el tiempo de cada palabra (vacío si no se pidió oír).
     pub segments: Vec<Segment>,
-    /// Las partes guardadas, si se pidió: su duración y cuánto subir la mezcla sin voz o con la voz baja.
-    pub stems: Option<(u32, VoiceCompensation)>,
+    /// Las partes guardadas, si se pidió: su duración, cuánto subir la mezcla sin voz o con la voz baja y cuántas
+    /// son (4, o 6 con htdemucs_6s).
+    pub stems: Option<(u32, VoiceCompensation, usize)>,
     /// Whisper oyó la voz separada (no la mezcla).
     pub clean_voice: bool,
     /// Dónde arranca a cantar la voz separada (ms); vacío sin separar.
@@ -34,8 +35,9 @@ pub struct Prepared {
 
 pub struct Request<'a> {
     pub track: &'a Path,
-    /// Guardar aquí las partes (FLAC): voz, batería, bajo y resto.
-    pub stems: Option<[&'a Path; 4]>,
+    /// Guardar aquí las partes (FLAC), en el orden de `mixdown::SAVE_ORDER`: voz, batería, bajo y resto, y guitarra
+    /// y piano si el separador es el de 6 partes (hacen falta 6 rutas; las dos últimas se usan solo entonces).
+    pub stems: Option<&'a [&'a Path]>,
     /// Oír la letra con este modelo de Whisper.
     pub whisper_model: Option<&'a Path>,
     pub language: Option<&'a str>,
@@ -55,8 +57,8 @@ pub fn prepare(data: &Path, request: Request, step: impl Fn(Step) + Send + Sync 
         if let Some(targets) = request.stems {
             step(Step::Saving);
             let compensation = mixdown::compensation(&stems, &mix);
-            mixdown::save(targets, &stems).map_err(PrepareError::Failed)?;
-            saved = Some((separator::duration_ms(&mix), compensation));
+            let count = mixdown::save(targets, &stems).map_err(PrepareError::Failed)?;
+            saved = Some((separator::duration_ms(&mix), compensation, count));
         }
         voice = Some(std::mem::take(&mut stems.sources[demucs::VOCALS]));
     }

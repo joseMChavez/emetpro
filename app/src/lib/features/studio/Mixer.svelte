@@ -36,7 +36,7 @@
     {@const current = levelOf(mix, part.id)}
     {@const name = partName(part)}
     <div class="part">
-      <span class="name" title={part.mixed ? t("mix.part.otherHint") : part.label ? t(`part.kind.${part.kind}`) : undefined}>{name}</span>
+      <span class="name" title={part.mixed ? t(parts.some((p) => p.id === "guitar") ? "mix.part.otherHintSix" : "mix.part.otherHint") : part.label ? t(`part.kind.${part.kind}`) : undefined}>{name}</span>
       <div class="segmented" role="radiogroup" aria-label={name}>
         {#each LEVELS as level (level)}
           <button

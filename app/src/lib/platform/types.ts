@@ -330,18 +330,21 @@ export interface Stems {
   vocals: AudioTrack;
   drums: AudioTrack;
   bass: AudioTrack;
-  /** Lo que no es voz, batería ni bajo: pianos, guitarras, teclados, cuerdas. */
+  /** Lo que no es voz, batería ni bajo (ni guitarra ni piano, con el separador de 6 partes): teclados, cuerdas… */
   other: AudioTrack;
+  /** Solo con el separador de 6 partes (htdemucs_6s): o están las dos o ninguna. */
+  guitar?: AudioTrack | null;
+  piano?: AudioTrack | null;
   /** Cuánto se sube la mezcla con la voz quitada o baja (lo mide el separador). */
   voiceOffDb: number;
   voiceLowDb: number;
 }
 
 /** Las partes de una pista separada. */
-export type StemPart = "vocals" | "drums" | "bass" | "other";
+export type StemPart = "vocals" | "drums" | "bass" | "other" | "guitar" | "piano";
 /** Qué suena en cada pista de una multipista (D-039). Como `Instrument` del remoto donde hay uno. */
 export type PartKind =
-  | "vocals" | "choir" | "drums" | "percussion" | "bass" | "piano" | "keys" | "synth" | "acousticGuitar" | "electricGuitar" | "strings" | "winds" | "other";
+  | "vocals" | "choir" | "drums" | "percussion" | "bass" | "piano" | "keys" | "synth" | "acousticGuitar" | "electricGuitar" | "guitar" | "strings" | "winds" | "other";
 
 /** Una pista de la multipista. `id` es su clave en la mezcla. */
 export interface TrackPart {
@@ -780,9 +783,11 @@ export interface Platform {
   /** Separador para quitar la voz de una pista (descarga aparte, D-029). */
   studioSeparatorStatus(): Promise<SeparatorStatus>;
   /** `accepted`: aceptó el aviso sobre la licencia de los pesos de htdemucs; sin eso, Rust no descarga. */
-  studioSeparatorDownload(accepted: boolean): Promise<void>;
+  /** `six`: el modelo de 6 partes (también guitarra y piano). */
+  studioSeparatorDownload(accepted: boolean, six: boolean): Promise<void>;
   studioSeparatorCancel(): Promise<void>;
-  studioSeparatorRemove(): Promise<void>;
+  /** `six`: solo el modelo de 6 partes (se vuelve a separar en 4). */
+  studioSeparatorRemove(six: boolean): Promise<void>;
   onSeparatorProgress(handler: (progress: SeparatorProgress) => void): Promise<() => void>;
   /**
    * Prepara una canción con su pista de una vez (D-029): lee la pista, la separa si hay separador (y guarda las
@@ -923,6 +928,10 @@ export interface WhisperStatus {
   supported: boolean;
   /** Lo que ocupa la descarga, en bytes. */
   size: number;
+  /** Está el modelo de 6 partes (también guitarra y piano): se separa con ese. */
+  six: boolean;
+  /** Lo que ocupa la descarga del modelo de 6 partes con el motor, en bytes. */
+  sixSize: number;
 }
 
 export type WhisperProgress = { phase: "download"; done: number; total: number } | { phase: "transcribe"; percent: number };
@@ -945,6 +954,10 @@ export interface SeparatorStatus {
   busy: boolean;
   /** Lo que ocupa la descarga, en bytes. */
   size: number;
+  /** Está el modelo de 6 partes (también guitarra y piano): se separa con ese. */
+  six: boolean;
+  /** Lo que ocupa la descarga del modelo de 6 partes con el motor, en bytes. */
+  sixSize: number;
 }
 
 export type SeparatorProgress = { phase: "download"; done: number; total: number };

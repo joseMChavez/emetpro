@@ -1,7 +1,8 @@
 // La mezcla de las partes de una pista (D-031 y D-039): cómo suena cada una (normal, baja o quitada). Las partes son
-// las cuatro de una pista separada (voz, batería, bajo y resto) o las pistas de una multipista importada. Puro, para
+// las de una pista separada (voz, batería, bajo y resto; con el separador de 6 partes, también guitarra y piano) o
+// las pistas de una multipista importada. Puro, para
 // vitest; la mezcla de verdad la hace Rust (studio_mix) y la consola reproduce el resultado como cualquier pista.
-import type { AudioTrack, Level, MediaSong, Mix, MixSource, PartKind, StemPart } from "$lib/platform/types";
+import type { AudioTrack, Level, MediaSong, Mix, MixSource, PartKind, StemPart, Stems } from "$lib/platform/types";
 import type { Instrument } from "$lib/features/remote/protocol";
 
 /** Una parte que se puede mezclar. */
@@ -22,12 +23,28 @@ export const STEM_PARTS: Part[] = [
   { id: "bass", kind: "bass", label: null },
   { id: "other", kind: "other", label: null, mixed: true },
 ];
+/** Con el separador de 6 partes (htdemucs_6s): la guitarra y el piano salen del resto. */
+export const SIX_STEM_PARTS: Part[] = [
+  { id: "vocals", kind: "vocals", label: null },
+  { id: "drums", kind: "drums", label: null },
+  { id: "bass", kind: "bass", label: null },
+  { id: "guitar", kind: "guitar", label: null },
+  { id: "piano", kind: "piano", label: null },
+  { id: "other", kind: "other", label: null, mixed: true },
+];
+/** El orden en que Rust guarda las partes y espera sus nombres (`STEM_FILES` en studio/commands.rs). */
+export const STEM_ORDER: StemPart[] = ["vocals", "drums", "bass", "other", "guitar", "piano"];
+
+/** Las partes de una pista separada: 6 si tiene guitarra y piano, si no 4. */
+export function stemParts(stems: Stems): Part[] {
+  return stems.guitar && stems.piano ? SIX_STEM_PARTS : STEM_PARTS;
+}
 export const LEVELS: Level[] = ["normal", "low", "off"];
 
 /** Las partes de la canción: las de su multipista, las de su pista separada o ninguna. */
 export function songParts(song: MediaSong | null | undefined): Part[] {
   if (song?.multitrack) return song.multitrack.parts.map((p) => ({ id: p.id, kind: p.kind, label: p.label }));
-  return song?.stems ? STEM_PARTS : [];
+  return song?.stems ? stemParts(song.stems) : [];
 }
 
 export function hasParts(song: MediaSong | null | undefined): boolean {
@@ -39,7 +56,7 @@ export function mixSources(song: MediaSong): MixSource[] {
   if (song.multitrack) return song.multitrack.parts.map((p) => ({ id: p.id, track: p.track, voice: p.kind === "vocals" }));
   const stems = song.stems;
   if (!stems) return [];
-  return (["vocals", "drums", "bass", "other"] as StemPart[]).map((id) => ({ id, track: stems[id], voice: id === "vocals" }));
+  return stemParts(stems).map((p) => ({ id: p.id, track: stems[p.id as StemPart] as AudioTrack, voice: p.id === "vocals" }));
 }
 
 /** Cuánto se sube la mezcla con la voz quitada o baja (lo midió el separador o la importación). */
@@ -119,8 +136,8 @@ const KINDS_OF: Record<Instrument, PartKind[]> = {
   bass: ["bass"],
   piano: ["piano"],
   keys: ["keys"],
-  acousticGuitar: ["acousticGuitar"],
-  electricGuitar: ["electricGuitar"],
+  acousticGuitar: ["acousticGuitar", "guitar"],
+  electricGuitar: ["electricGuitar", "guitar"],
   winds: ["winds"],
   other: [],
 };

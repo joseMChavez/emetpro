@@ -330,8 +330,12 @@ pub struct SeparatorStatus {
     pub available: bool,
     pub ready: bool,
     pub busy: bool,
-    /// Lo que ocupa la descarga (motor y modelo), en bytes.
+    /// Lo que falta descargar (motor y modelo), en bytes.
     pub size: u64,
+    /// Está el modelo de 6 partes (también guitarra y piano): se separa con ese.
+    pub six: bool,
+    /// Lo que falta descargar para el modelo de 6 partes (con el motor, si no está), en bytes.
+    pub six_size: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -347,13 +351,16 @@ pub fn studio_separator_status(app: AppHandle) -> Result<SeparatorStatus, Comman
         available: separator::available(),
         ready: separator::installed(&data).is_some(),
         busy: separator::busy(),
-        size: separator::download_size(),
+        size: separator::download_size(&data, separator::Model::Four),
+        six: separator::has(&data, separator::Model::Six),
+        six_size: separator::download_size(&data, separator::Model::Six),
     })
 }
 
-/// Descarga el motor y el modelo para quitar la voz (solo cuando el usuario lo pide). Avance: «separator-progress».
+/// Descarga el motor y el modelo para quitar la voz (solo cuando el usuario lo pide); `six`: el de 6 partes.
+/// Avance: «separator-progress».
 #[tauri::command]
-pub async fn studio_separator_download(app: AppHandle, accepted: bool) -> Result<(), CommandError> {
+pub async fn studio_separator_download(app: AppHandle, accepted: bool, six: bool) -> Result<(), CommandError> {
     // Los pesos de htdemucs no tienen licencia MIT (su autor los limita a investigación): sin aceptar el aviso no se
     // descargan, aunque la interfaz se equivoque y lo pida.
     if !accepted {
@@ -361,8 +368,9 @@ pub async fn studio_separator_download(app: AppHandle, accepted: bool) -> Result
     }
     let data = app.path().app_data_dir().map_err(internal)?;
     let emitter = app.clone();
-    let total = separator::download_size();
-    separator::download(&data, move |done| {
+    let model = if six { separator::Model::Six } else { separator::Model::Four };
+    let total = separator::download_size(&data, model);
+    separator::download(&data, model, move |done| {
         let _ = emitter.emit("separator-progress", SeparatorProgress::Download { done, total });
     })
     .await?;
@@ -374,10 +382,15 @@ pub fn studio_separator_cancel() {
     separator::cancel();
 }
 
+/// Borra el separador entero o, con `six`, solo el modelo de 6 partes (se vuelve a separar en 4).
 #[tauri::command]
-pub fn studio_separator_remove(app: AppHandle) -> Result<(), CommandError> {
+pub fn studio_separator_remove(app: AppHandle, six: bool) -> Result<(), CommandError> {
     let data = app.path().app_data_dir().map_err(internal)?;
-    separator::remove(&data)?;
+    if six {
+        separator::remove_six(&data)?;
+    } else {
+        separator::remove(&data)?;
+    }
     Ok(())
 }
 
@@ -404,11 +417,13 @@ pub struct PreparedTrack {
     pub onsets: Vec<u32>,
 }
 
-/// Sufijo de cada parte en el nombre del archivo, en el orden de `Stems::tracks`.
-const STEM_FILES: [&str; 4] = ["voz", "bateria", "bajo", "resto"];
+/// Sufijo de cada parte en el nombre del archivo, en el orden de `Stems::tracks` (las dos últimas, solo con el
+/// separador de 6 partes).
+const STEM_FILES: [&str; 6] = ["voz", "bateria", "bajo", "resto", "guitarra", "piano"];
 
-/// `listen`: oír la letra (para sacarla o sincronizar). `separate`: guardar las partes (voz, batería, bajo y
-/// resto), con los nombres para mostrar `names` en ese orden. Avance: «prepare-progress».
+/// `listen`: oír la letra (para sacarla o sincronizar). `separate`: guardar las partes (voz, batería, bajo, resto y,
+/// con el separador de 6 partes, guitarra y piano), con los nombres para mostrar `names` en ese orden (siempre los
+/// 6). Avance: «prepare-progress».
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn studio_prepare(
@@ -429,7 +444,7 @@ pub async fn studio_prepare(
     if separate && names.len() != STEM_FILES.len() {
         return Err(CommandError::InvalidContent);
     }
-    let targets: Option<[PathBuf; 4]> = separate.then(|| {
+    let targets: Option<[PathBuf; 6]> = separate.then(|| {
         let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "pista".into());
         let short = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
         STEM_FILES.map(|part| source.with_file_name(format!("{stem}-{part}-{short}.flac")))
@@ -439,9 +454,10 @@ pub async fn studio_prepare(
     let emitter = app.clone();
     let out = targets.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
+        let paths = out.as_ref().map(|t| t.each_ref().map(|p| p.as_path()));
         let request = prepare::Request {
             track: &source,
-            stems: out.as_ref().map(|t| [t[0].as_path(), t[1].as_path(), t[2].as_path(), t[3].as_path()]),
+            stems: paths.as_ref().map(|p| p.as_slice()),
             whisper_model: model.as_deref(),
             language,
             prompt: &prompt,
@@ -467,13 +483,15 @@ pub async fn studio_prepare(
             return Err(e.into());
         }
     };
-    let stems = targets.zip(prepared.stems).map(|(paths, (duration_ms, compensation))| {
+    let stems = targets.zip(prepared.stems).map(|(paths, (duration_ms, compensation, count))| {
         let track = |i: usize| AudioTrack { path: paths[i].to_string_lossy().into_owned(), name: names[i].clone(), duration_ms };
         Stems {
             vocals: track(0),
             drums: track(1),
             bass: track(2),
             other: track(3),
+            guitar: (count == 6).then(|| track(4)),
+            piano: (count == 6).then(|| track(5)),
             voice_off_db: compensation.off_db,
             voice_low_db: compensation.low_db,
         }
