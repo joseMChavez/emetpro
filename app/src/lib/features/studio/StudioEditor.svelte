@@ -1,5 +1,7 @@
 <script lang="ts">
   // Editor de una canción de Media Studio (D-029). La vista previa es «Preparado» de la consola, como en Textos.
+  import { practiceRate } from "./practice.svelte";
+  import { rehearsing } from "$lib/core/mode.svelte";
   import { untrack } from "svelte";
   import { t, tCount } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
@@ -26,7 +28,7 @@
   import { alignSlides, applySync, heardWords, type PrepareChoice } from "./sync";
   import { heardLines, lyricsDraft } from "./whisper";
   import { parseLyrics } from "./parse";
-  import { dropTroubledTimings, expand, withTitleSlide, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
+  import { dropTroubledTimings, expand, isCover, withTitleSlide, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
   import { ALL, FIXED_ROLES } from "./voices";
   import { clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, slideAt, slideStarts, slideWords, wordsInSlide } from "./timeline";
 
@@ -63,8 +65,22 @@
   let syncOpen = $state(false);
   /** Lo escrito en cada sección tal cual (con sus líneas en blanco a medio escribir); el modelo se lee de ahí. */
   let drafts = $state<Record<string, string>>({});
+  /** La primera fila que se marca: la portada (título y autor) no se canta, se coloca sola al guardar. */
+  function firstRow(): number {
+    if (!isCover(song, song.order[0])) return 0;
+    const k = expand(song).findIndex((e) => e.entryIndex > 0);
+    return k < 0 ? expand(song).length : k;
+  }
+
+  /** La portada al día con la letra nueva o con los tiempos propuestos (lo mismo que se hará al guardar). */
+  function placeCover() {
+    const ready = withTitleSlide(snapshot());
+    song.sections = ready.sections;
+    song.order = ready.order;
+  }
+
   /** La siguiente diapositiva desplegada que se marcará con Espacio. */
-  let next = $state(0);
+  let next = $state(untrack(() => firstRow()));
   /**
    * Qué marca Espacio: el comienzo de cada sección (la app reparte sus diapositivas: lo más fácil, sin saberse la
    * letra), de cada diapositiva, o de cada palabra (para iluminar la que suena).
@@ -397,8 +413,9 @@
       if (parsed && parsed.sections.length) {
         song.sections = parsed.sections;
         song.order = parsed.order;
+        placeCover();
         drafts = {};
-        next = 0;
+        next = firstRow();
         note.lyrics = true;
       } else note.noLyrics = true;
     }
@@ -407,6 +424,7 @@
       const rows = expand(source);
       const result2 = alignSlides(rows, heardWords(result.segments), result.onsets);
       song.order = applySync(source, rows, result2.starts).order;
+      placeCover();
       reviewRows = new Set(rows.flatMap((e, k) => (result2.doubtful[k] ? [rowKey(e)] : [])));
       Object.assign(note, { synced: result2.synced, total: result2.total, review: reviewRows.size });
       syncOpen = true;
@@ -505,10 +523,11 @@
     // Los tiempos eran de las apariciones anteriores: se empieza de cero.
     song.sections = parsed.sections;
     song.order = parsed.order;
+    placeCover();
     drafts = {};
     pasteOpen = false;
     pasteText = "";
-    next = 0;
+    next = firstRow();
     changed();
   }
 
@@ -657,7 +676,7 @@
 
   function unmark() {
     if (markBy === "sections") {
-      const previous = [...heads].reverse().find((h) => h < next);
+      const previous = [...heads].reverse().find((h) => h < next && h >= firstRow());
       if (previous === undefined) return;
       next = previous;
       spread(clearEntry(snapshot(), expanded[previous].entryIndex));
@@ -673,7 +692,7 @@
       dirty = true;
       return;
     }
-    if (next === 0) return;
+    if (next <= firstRow()) return;
     next--;
     song.order = clearStart(snapshot(), expanded, next).order;
     issues = null;
@@ -772,7 +791,8 @@
     const live = onScreen.song;
     const liveTrack = live !== null && player.path === onScreen.path;
     if (ownTrack && !liveTrack) player.pause();
-    player.setRate(1);
+    // La canción en pantalla sigue a su velocidad: la real o, en ensayo, la de práctica (D-040).
+    player.setRate(liveTrack ? practiceRate(rehearsing()) : 1);
     // Fuera del editor, el tono es el de la canción en pantalla (si es esta pista) o el original.
     if (ownTrack) player.setTranspose(liveTrack ? (live?.transpose ?? 0) : 0);
     onclose(saved);

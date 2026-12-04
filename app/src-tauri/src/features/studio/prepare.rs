@@ -82,19 +82,21 @@ mod tests {
 
     /// De verdad, con el modelo de Whisper y (si `EMETPRO_DATA` tiene el separador) la voz separada; guarda lo oído
     /// en JSON para las pruebas del alineamiento:
-    /// EMETPRO_DATA=… EMETPRO_WHISPER_MODEL=… EMETPRO_TRACK=… EMETPRO_OUT=….json
+    /// EMETPRO_DATA=… EMETPRO_WHISPER_MODEL=… EMETPRO_TRACK=… EMETPRO_OUT=….json [EMETPRO_PROMPT=título]
     /// cargo test --release prepara_de_verdad -- --ignored --nocapture
     #[test]
     #[ignore]
     fn prepara_de_verdad() {
         let var = |n: &str| std::path::PathBuf::from(std::env::var(n).unwrap());
         let started = std::time::Instant::now();
+        // El título como contexto, como hace la app (EMETPRO_PROMPT; por omisión, el de la grabación de prueba).
+        let prompt = std::env::var("EMETPRO_PROMPT").unwrap_or_else(|_| "Noche de paz".into());
         let request = Request {
             track: &var("EMETPRO_TRACK"),
             stems: None,
             whisper_model: Some(&var("EMETPRO_WHISPER_MODEL")),
             language: Some("es"),
-            prompt: "Noche de paz",
+            prompt: &prompt,
         };
         let prepared = prepare(&var("EMETPRO_DATA"), request, |_| {}).unwrap_or_else(|_| panic!("preparar"));
         let words: usize = prepared.segments.iter().map(|s| s.words.len()).sum();

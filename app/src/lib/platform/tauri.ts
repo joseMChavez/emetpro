@@ -9,6 +9,7 @@ import type { OfficeProgress, OutputState, Platform, PrepareProgress, SeparatorP
 export const tauriPlatform: Platform = {
   listMonitors: () => invoke("plugin:output|list_monitors"),
   openOutput: (monitorIndex) => invoke("plugin:output|open_output", { monitorIndex }),
+  setOutputMode: (mode) => invoke("plugin:output|set_output_mode", { mode }),
   closeOutput: () => invoke("plugin:output|close_output"),
   setOutputContent: (content) => invoke("plugin:output|set_output_content", { content }),
   getOutputState: () => invoke("plugin:output|get_output_state"),

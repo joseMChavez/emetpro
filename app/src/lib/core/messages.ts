@@ -12,6 +12,7 @@ export function toMessage(e: unknown): Message {
   const err = e as CommandError | null;
   switch (err?.code) {
     case "monitorDisconnected": return { key: "error.monitorDisconnected" };
+    case "rehearsal": return { key: "error.rehearsal" };
     case "fileMissing": return { key: "error.fileMissing", params: { path: err.path } };
     case "invalidContent": return { key: "error.invalidContent" };
     case "invalidBible": return { key: "error.invalidBible", params: { file: err.file, reason: err.reason } };

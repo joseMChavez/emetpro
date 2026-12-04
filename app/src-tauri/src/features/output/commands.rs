@@ -2,7 +2,8 @@ use std::path::Path;
 
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-use super::domain::{OutputContent, OutputState, OutputStyle};
+use super::domain::{Mode, OutputContent, OutputState, OutputStyle};
+use crate::core::awake::KeepAwake;
 use super::window::{monitor_name, place_fullscreen, MonitorInfo};
 use super::{publish, OutputStore};
 use crate::core::assets::allow_media;
@@ -38,6 +39,9 @@ pub async fn open_output(
     state: State<'_, OutputStore>,
     monitor_index: usize,
 ) -> Result<OutputState, CommandError> {
+    if state.rehearsing() {
+        return Err(CommandError::Rehearsal);
+    }
     let monitors = app.available_monitors().map_err(internal)?;
     let monitor = monitors
         .get(monitor_index)
@@ -67,6 +71,22 @@ pub async fn open_output(
         output.open = true;
         output.monitor_name = Some(name);
     }))
+}
+
+/// Cambia el modo (Normal, Culto o Ensayo, D-040). Al pasar a Ensayo se cierra la pantalla del templo.
+#[tauri::command]
+pub fn set_output_mode(app: AppHandle, state: State<'_, OutputStore>, awake: State<'_, KeepAwake>, mode: Mode) -> Result<OutputState, CommandError> {
+    let kept = awake.set(mode != Mode::Normal);
+    let output = publish(&app, &state, |output| {
+        output.mode = mode;
+        output.awake = kept;
+    });
+    if mode == Mode::Rehearsal
+        && let Some(window) = app.get_webview_window(OUTPUT_LABEL)
+    {
+        window.close().map_err(internal)?;
+    }
+    Ok(output)
 }
 
 #[tauri::command]

@@ -325,3 +325,38 @@ describe("marcar por secciones y repartir", () => {
     expect(clearEntry(out, 1).order[1].timing).toBeNull();
   });
 });
+
+describe("portada con la pista", () => {
+  // Como «Por Encima del Sol»: la letra empieza a los 29,8 s, tras una introducción larga.
+  const withCover: MediaSong = {
+    ...emptySong("s"),
+    title: "Por Encima del Sol",
+    mode: "track",
+    sections: [
+      { id: "t", kind: "title", label: "", slides: [{ id: "p", lines: ["Por Encima del Sol"] }] },
+      { id: "v", kind: "verse", label: "", slides: [{ id: "a", lines: ["Uno"] }, { id: "b", lines: ["Dos"] }] },
+    ],
+    order: [
+      { id: "e0", section: "t", timing: { startMs: 0, slides: [] } },
+      { id: "e1", section: "v", timing: { startMs: 29_786, slides: [{ slide: "b", startMs: 40_000 }] } },
+    ],
+  };
+  const rows = expand(withCover);
+  const ranges = slideRanges(rows, 300_000);
+  const starts = slideStarts(rows);
+
+  it("dura unos segundos y pasa a la primera letra sin mover la pista", () => {
+    expect(ranges[0]).toMatchObject({ start: 0, end: 3000, cover: true });
+    expect(step(ranges, starts, 0, 1000)).toEqual({ kind: "stay" });
+    expect(step(ranges, starts, 0, 3050)).toEqual({ kind: "show", index: 1 });
+    // Ya en la primera letra, mientras sigue la introducción, no vuelve a la portada.
+    expect(step(ranges, starts, 1, 3200)).toEqual({ kind: "stay" });
+    expect(step(ranges, starts, 1, 20_000)).toEqual({ kind: "stay" });
+    expect(step(ranges, starts, 1, 40_100)).toEqual({ kind: "show", index: 2 });
+  });
+
+  it("al mover la barra al comienzo vuelve a la portada; más adelante, a lo que suena", () => {
+    expect(step(ranges, starts, 2, 500)).toEqual({ kind: "show", index: 0 });
+    expect(step(ranges, starts, 0, 15_000)).toEqual({ kind: "show", index: 1 });
+  });
+});

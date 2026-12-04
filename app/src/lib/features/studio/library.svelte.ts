@@ -1,6 +1,6 @@
 // Biblioteca de Media Studio (D-029): las canciones guardadas en la base; aquí, una copia para la interfaz.
 import { platform, type MediaSong, type StudioSaveOutcome } from "$lib/platform";
-import { songBackgrounds } from "./song";
+import { songBackgrounds, withTitleSlide } from "./song";
 
 /** El permiso para cargar los fondos no sobrevive a un reinicio: se pide para los de las canciones. */
 function allowBackgrounds(songs: MediaSong[]) {
@@ -19,7 +19,8 @@ function failed(action: string, e: unknown) {
 
 export async function loadStudio() {
   try {
-    studio.songs = await platform.studioList();
+    // Las guardadas antes de la portada obligatoria la llevan ya en pantalla; se guarda la próxima vez que se editen.
+    studio.songs = (await platform.studioList()).map((song) => withTitleSlide(song));
     allowBackgrounds(studio.songs);
   } catch (e) {
     failed("leer", e);

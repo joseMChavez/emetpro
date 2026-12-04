@@ -1,6 +1,7 @@
 <script lang="ts">
   // Hilo de Transmisión: controla OBS. Es independiente de la proyección (regla de los dos hilos): lo único que
   // cruza es «Pantalla del templo en la transmisión», una copia fija (texto o imagen) salvo que se pida seguirla.
+  import { rehearsing } from "$lib/core/mode.svelte";
   import { onMount } from "svelte";
   import { t, type MessageKey } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
@@ -170,7 +171,8 @@
   let sentKey: string | null = null;
   $effect(() => {
     const content = projectionLive;
-    if (!follow || !obs.connected || !status?.scenes.includes(SCENES.screen) || !hasImage(content)) return;
+    // En ensayo nada va a la transmisión (D-040; Rust también lo impide).
+    if (!follow || rehearsing() || !obs.connected || !status?.scenes.includes(SCENES.screen) || !hasImage(content)) return;
     const next = imageKey(content);
     if (next === sentKey) return;
     sentKey = next;

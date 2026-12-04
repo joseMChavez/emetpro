@@ -25,9 +25,11 @@ pub fn plugin() -> TauriPlugin<Wry> {
             commands::output_navigate,
             commands::set_output_style,
             commands::get_output_state,
+            commands::set_output_mode,
         ])
         .setup(|app, _api| {
             app.manage(OutputStore::default());
+            app.manage(crate::core::awake::KeepAwake::default());
             Ok(())
         })
         .on_event(|app, event| {
@@ -47,6 +49,13 @@ pub fn plugin() -> TauriPlugin<Wry> {
 /// Lo que hay en la salida ahora. La salida lo pide al cargar para recuperarse si se recarga.
 #[derive(Default)]
 pub struct OutputStore(pub Mutex<OutputState>);
+
+impl OutputStore {
+    /// En modo ensayo nada sale de la app: ni a la pantalla del templo ni a la transmisión (D-040).
+    pub fn rehearsing(&self) -> bool {
+        self.0.lock().unwrap().mode == self::domain::Mode::Rehearsal
+    }
+}
 
 pub fn publish(
     app: &AppHandle,

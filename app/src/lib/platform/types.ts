@@ -458,6 +458,7 @@ export interface StoreStatus {
 /** Error devuelto por el backend; la interfaz lo traduce al idioma elegido. */
 export type CommandError =
   | { code: "monitorDisconnected" }
+  | { code: "rehearsal" }
   | { code: "fileMissing"; path: string }
   | { code: "invalidContent" }
   | { code: "invalidBible"; file: string; reason: string }
@@ -667,7 +668,17 @@ export interface OutputState {
   monitorName: string | null;
   content: OutputContent;
   style: OutputStyle;
+  /** Cómo se usa la app (D-040); al abrirla, siempre «normal». */
+  mode: AppMode;
+  /** La computadora no se bloqueará (lo pidió el modo y el sistema lo aceptó). */
+  awake: boolean;
 }
+
+/**
+ * Normal; culto (la computadora no se bloquea); ensayo, también la práctica en casa (tampoco se bloquea, y nada
+ * llega a la pantalla del templo ni a la transmisión: Rust no abre la salida ni manda nada a OBS).
+ */
+export type AppMode = "normal" | "service" | "rehearsal";
 
 /** El control remoto, como lo muestra la consola en Ajustes. */
 export interface RemoteInfo {
@@ -687,6 +698,8 @@ export interface RemoteInfo {
 export interface Platform {
   listMonitors(): Promise<MonitorInfo[]>;
   openOutput(monitorIndex: number): Promise<OutputState>;
+  /** Cambia el modo (D-040); a ensayo cierra la pantalla del templo. */
+  setOutputMode(mode: AppMode): Promise<OutputState>;
   closeOutput(): Promise<void>;
   setOutputContent(content: OutputContent): Promise<OutputState>;
   getOutputState(): Promise<OutputState>;

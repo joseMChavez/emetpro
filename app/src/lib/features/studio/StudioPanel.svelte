@@ -117,10 +117,19 @@
     prepare(song);
   }
 
+  /**
+   * Al guardar se vuelve a la lista, con la canción marcada y a la vista: desde ahí se prepara (clic) para verla y
+   * escucharla, o se envía (doble clic). No se prepara sola.
+   */
   function closed(saved: MediaSong | null) {
     editing = null;
-    if (saved) prepare(saved);
+    if (!saved) return;
+    current = saved.id;
+    filter = "";
+    requestAnimationFrame(() => list?.querySelector("li.chosen")?.scrollIntoView({ block: "nearest" }));
   }
+
+  let list = $state<HTMLElement>();
 
   function remove(id: string) {
     if (confirmDelete !== id) {
@@ -162,7 +171,7 @@
     {:else if shown.length === 0}
       <p class="muted">{t("studio.noMatches", { query: filter })}</p>
     {:else}
-      <ul class="items">
+      <ul class="items" bind:this={list}>
         {#each shown as song (song.id)}
           <li class:chosen={song.id === current}>
             <button class="item" onclick={() => prepare(song)} ondblclick={() => onsend(content(song))}>
