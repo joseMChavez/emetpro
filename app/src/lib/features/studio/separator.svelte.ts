@@ -24,13 +24,13 @@ export async function loadSeparator() {
 
 const canceled = (e: unknown) => (e as { code?: string })?.code === "separatorCanceled";
 
-/** true si quedó listo. */
-export async function downloadSeparator(accepted: boolean): Promise<boolean> {
+/** true si quedó listo. `six`: el modelo de 6 partes (también guitarra y piano). */
+export async function downloadSeparator(accepted: boolean, six = false): Promise<boolean> {
   if (separator.download) return false;
   separator.error = null;
-  separator.download = { done: 0, total: separator.status?.size ?? 0 };
+  separator.download = { done: 0, total: (six ? separator.status?.sixSize : separator.status?.size) ?? 0 };
   try {
-    await platform.studioSeparatorDownload(accepted);
+    await platform.studioSeparatorDownload(accepted, six);
     return true;
   } catch (e) {
     if (!canceled(e)) separator.error = toMessage(e);
@@ -45,10 +45,11 @@ export function cancelSeparator() {
   platform.studioSeparatorCancel();
 }
 
-export async function removeSeparator() {
+/** `six`: solo el modelo de 6 partes (se vuelve a separar en 4). */
+export async function removeSeparator(six = false) {
   separator.error = null;
   try {
-    await platform.studioSeparatorRemove();
+    await platform.studioSeparatorRemove(six);
   } catch (e) {
     separator.error = toMessage(e);
   } finally {

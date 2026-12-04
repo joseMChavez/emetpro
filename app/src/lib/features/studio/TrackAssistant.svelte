@@ -10,7 +10,7 @@
   import { loadRecognizer, recognizer } from "./recognizer.svelte";
   import { loadSeparator, separator } from "./separator.svelte";
   import RecognizerDownload from "./RecognizerDownload.svelte";
-  import { STEM_PARTS } from "./mix";
+  import { SIX_STEM_PARTS, STEM_ORDER } from "./mix";
   import { partName } from "./partname";
   import type { PrepareChoice } from "./sync";
   import SeparatorDownload from "./SeparatorDownload.svelte";
@@ -102,7 +102,8 @@
     error = null;
     progress = { phase: "reading" };
     try {
-      const names = STEM_PARTS.map(partName);
+      // Siempre los 6 nombres, en el orden de Rust: con el separador de 4 partes se usan los 4 primeros.
+      const names = STEM_ORDER.map((id) => partName(SIX_STEM_PARTS.find((p) => p.id === id)!));
       const result = await platform.studioPrepare(audio.path, names, language, title.trim(), listen, voice);
       onprepared(result, { lyrics, sync, voice });
       open = false;

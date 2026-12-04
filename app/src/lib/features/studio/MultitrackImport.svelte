@@ -24,7 +24,7 @@
   } = $props();
 
   const KINDS: PartKind[] = [
-    "vocals", "choir", "drums", "percussion", "bass", "piano", "keys", "synth", "acousticGuitar", "electricGuitar", "strings", "winds", "other",
+    "vocals", "choir", "drums", "percussion", "bass", "piano", "keys", "synth", "acousticGuitar", "electricGuitar", "guitar", "strings", "winds", "other",
   ];
   const SPECIAL = ["click", "guide", "skip"] as const;
 

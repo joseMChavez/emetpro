@@ -39,7 +39,7 @@
   ];
 
   /** Sección, o «bible:<id>» para quitar una versión concreta. */
-  type Section = keyof typeof SECTIONS | "songs" | "plans" | "all" | "bibles" | "office" | "whisper" | "separator" | `bible:${string}`;
+  type Section = keyof typeof SECTIONS | "songs" | "plans" | "all" | "bibles" | "office" | "whisper" | "separator" | "separatorSix" | `bible:${string}`;
 
   let path = $state<string | null | undefined>(undefined);
   let problem = $state<StoreProblem | null>(null);
@@ -103,6 +103,10 @@
 
   function removeSeparatorCopy() {
     if (confirmed("separator")) run(removeSeparator, "separator");
+  }
+
+  function removeSeparatorSix() {
+    if (confirmed("separatorSix")) run(() => removeSeparator(true), "separatorSix");
   }
 
   function removeWhisper() {
@@ -329,6 +333,22 @@
             {confirming === "separator" ? t("settings.confirm") : t("settings.separatorRemove")}
           </button>
         </div>
+        <!-- htdemucs_6s: también guitarra y piano, aparte (D-031). Si está, se separa con ese. -->
+        <div class="row">
+          <span class="label">{t("settings.separatorSix")}</span>
+          <span class="muted">{t(separator.status.six ? "settings.whisperReady" : "settings.whisperNone")}</span>
+        </div>
+        <p class="muted small">{t("settings.separatorSixIntro")}</p>
+        {#if separator.status.six}
+          <div class="foot">
+            {#if done === "separatorSix"}<span class="ok small">{t("settings.restored")}</span>{/if}
+            <button class="btn" class:danger={confirming === "separatorSix"} onclick={removeSeparatorSix} disabled={separator.status.busy}>
+              {confirming === "separatorSix" ? t("settings.confirm") : t("settings.separatorSixRemove")}
+            </button>
+          </div>
+        {:else}
+          <SeparatorDownload six />
+        {/if}
       {:else}
         <SeparatorDownload />
       {/if}
