@@ -1,7 +1,7 @@
 // Media Studio (D-029): la canción desplegada según su orden y el contenido que va a la pantalla.
 // Puro: sin Svelte ni plataforma, para probarlo con vitest.
 import type { MediaSong, OrderEntry, OutputContent, SectionKind, SongIssue, SongSection, SongSlide } from "$lib/platform/types";
-import { slideWords } from "./timeline";
+import { COVER_MS, slideWords } from "./timeline";
 import type { RichSlide } from "$lib/features/richtext/rich";
 
 /** Una diapositiva de la canción en el orden en que se canta. `slide: null` = sección sin diapositivas (instrumental). */
@@ -86,8 +86,6 @@ function bodySlide(text: string): RichSlide {
 
 /** Cuánto dura la portada como mínimo con la pista (si no cabe antes de lo primero que suena, no se cronometra). */
 export const COVER_MIN_MS = 1000;
-/** Lo que la portada le toma a una introducción instrumental que empieza en 0: unos segundos de la melodía. */
-export const COVER_MS = 3000;
 
 /** La sección de portada que abre el orden, si la hay. */
 export function isCover(song: MediaSong, entry: OrderEntry | undefined): boolean {
@@ -97,8 +95,9 @@ export function isCover(song: MediaSong, entry: OrderEntry | undefined): boolean
 /**
  * Toda canción empieza con su portada: el título y el autor (por los derechos de autor). Una canción sin letra
  * queda solo con ella. Con letra escrita pero sin orden no se inventa nada: el aviso de «sin orden» lo explica.
- * Con la pista, la portada se ve desde el comienzo hasta lo primero que suena; si la canción empieza con una
- * introducción instrumental en 0, la portada se queda con sus primeros segundos.
+ * Con la pista, la portada se ve los primeros segundos (COVER_MS, o hasta lo primero que suena si es antes) y deja
+ * paso a la siguiente sin mover la pista; si la canción empieza con una introducción instrumental en 0, la portada
+ * se queda con sus primeros segundos.
  */
 export function withTitleSlide(song: MediaSong, id: () => string = newId): MediaSong {
   const lines = coverLines(song);

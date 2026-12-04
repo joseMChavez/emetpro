@@ -45,6 +45,16 @@ export interface Range {
   start: number;
   end: number;
   own: boolean;
+  /** La portada (título y autor): dura unos segundos y deja paso a la siguiente sin mover la pista. */
+  cover?: boolean;
+}
+
+/** Lo que dura la portada con la pista, como mucho: unos segundos de la melodía del comienzo. */
+export const COVER_MS = 3000;
+
+/** La portada: la sección de título que abre el orden. */
+function isCoverRow(e: Expanded): boolean {
+  return e.entryIndex === 0 && e.section.kind === "title";
 }
 
 /**
@@ -56,9 +66,10 @@ export interface Range {
 export function slideRanges(expanded: Expanded[], durationMs: number): (Range | null)[] {
   const starts = slideStarts(expanded);
   const sorted = [...new Set(starts.filter((s): s is number => s !== null && s < durationMs))].sort((a, b) => a - b);
-  const own = starts.map((start) => {
+  const own = starts.map((start, i): Range | null => {
     if (start === null || start >= durationMs) return null;
     const end = sorted.find((s) => s > start) ?? durationMs;
+    if (isCoverRow(expanded[i])) return { start, end: Math.min(end, start + COVER_MS), own: true, cover: true };
     return { start, end, own: true };
   });
   const key = (e: Expanded) => `${e.section.id}\u0001${e.slide?.id ?? ""}`;
@@ -105,10 +116,14 @@ export function step(
     const next = current + 1;
     if (next >= ranges.length) return { kind: "stay" };
     const target = ranges[next];
+    // Tras la portada la pista sigue sonando (el resto de la introducción): solo cambia la diapositiva.
+    if (range.cover) return { kind: "show", index: next };
     if (target && Math.abs(target.start - range.end) > 60) return { kind: "show", index: next, seek: target.start };
     return { kind: "show", index: next };
   }
-  const at = slideAt(starts, ms);
+  let at = slideAt(starts, ms);
+  // Pasado lo que dura la portada, lo que va en pantalla es la siguiente (aunque empiece más tarde en la pista).
+  if (at !== null && ranges[at]?.cover && ms >= ranges[at]!.end && at + 1 < ranges.length) at++;
   if (at === null || at === current) return { kind: "stay" };
   return { kind: "show", index: at };
 }
