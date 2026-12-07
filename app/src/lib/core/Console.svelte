@@ -11,6 +11,7 @@
   import { deckPosition, moveDeck } from "$lib/features/output/deck";
   import { i18n, t, tCount, type MessageKey } from "$lib/i18n/index.svelte";
   import { toMessage, type Message } from "$lib/core/messages";
+  import { assignChanged } from "$lib/core/unchanged";
   import { pageCount } from "$lib/features/output/pdf";
   import { platform, type MonitorInfo, type OutputContent, type OutputState, type OutputStyle, type VideoTime } from "$lib/platform";
   import { formatDuration, init as initObs, obs } from "$lib/features/stream/obs.svelte";
@@ -204,7 +205,7 @@
   }
 
   const openOutput = () => run(async () => {
-    if (selectedIndex !== null) output = await platform.openOutput(selectedIndex);
+    if (selectedIndex !== null) assignChanged(output, await platform.openOutput(selectedIndex));
   });
   const closeOutput = () => run(() => platform.closeOutput());
 
@@ -219,7 +220,7 @@
     // En WebKit hacer clic en un botón no le quita el foco al cuadro de texto; sin esto las flechas no navegarían.
     if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
     if (content.kind !== "black") beforeBlack = null;
-    output = await platform.setOutputContent(content);
+    assignChanged(output, await platform.setOutputContent(content));
   });
 
   /** Lo que espera confirmación para ir a la pantalla; null si no se está preguntando. */
@@ -247,11 +248,11 @@
     armAutoplay(content);
     if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
     // En ensayo no se abre la pantalla del templo (Rust tampoco lo permitiría): se ve solo en la consola.
-    if (!output.open && selectedIndex !== null && !rehearsing()) output = await platform.openOutput(selectedIndex);
+    if (!output.open && selectedIndex !== null && !rehearsing()) assignChanged(output, await platform.openOutput(selectedIndex));
     // Un temporizador preparado empieza a contar al llegar a la pantalla.
     if (content.kind === "timer") content = startTimer(content);
     beforeBlack = null;
-    output = await platform.setOutputContent(content);
+    assignChanged(output, await platform.setOutputContent(content));
     // Ya está en pantalla: se ve lo que ve la congregación.
     stageTab = "live";
   });
@@ -331,7 +332,7 @@
   function changeStyle(style: OutputStyle) {
     setSetting("outputStyle", style);
     run(async () => {
-      output = await platform.setOutputStyle(style);
+      assignChanged(output, await platform.setOutputStyle(style));
     });
   }
 
@@ -533,12 +534,12 @@
     refreshMonitors();
     initObs();
     platform.getOutputState().then((state) => {
-      output = state;
+      assignChanged(output, state);
       // El estilo elegido la última vez se aplica al arrancar.
       const saved = settings.outputStyle;
       if (saved) changeStyle({ ...DEFAULT_STYLE, ...saved, logo: { ...DEFAULT_STYLE.logo, ...saved.logo } });
     });
-    const unlisten = platform.onOutputState((state) => (output = state));
+    const unlisten = platform.onOutputState((state) => assignChanged(output, state));
     const unlistenError = platform.onOutputError((message) => (error = { key: "error.fromOutput", params: { message } }));
     const unlistenNavigate = platform.onOutputNavigate(stepLive);
     const unlistenVideo = platform.onVideoTime((time) => (videoTime = { ...time, at: performance.now() }));
@@ -596,7 +597,7 @@
 <div class="app">
   <header class="topbar">
     <div class="brand"><img src="/favicon.svg" alt="" />EmetPro</div>
-    <ModeSwitch onchange={(o) => (output = o)} onerror={(e) => (error = toMessage(e))} />
+    <ModeSwitch onchange={(o) => assignChanged(output, o)} onerror={(e) => (error = toMessage(e))} />
 
     {#if output.mode === "rehearsal"}
       <p class="status warn" role="status"><span class="dot" aria-hidden="true"></span>{t("mode.rehearsalStatus")}</p>

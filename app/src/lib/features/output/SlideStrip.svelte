@@ -5,6 +5,7 @@
   import OutputView from "$lib/features/output/OutputView.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import type { OutputContent, OutputStyle } from "$lib/platform";
+  import { untrack } from "svelte";
 
   let {
     content,
@@ -30,6 +31,21 @@
   /** Posición actual (desde 0) de lo que tiene miniaturas. */
   let current = $derived(content.kind === "text" ? content.index : content.kind === "pdf" ? content.page - 1 : -1);
 
+  // El contenido de cada miniatura se rehace solo si cambia la serie, no al moverse por ella. Antes, cada paso
+  // (o cada aviso del teléfono) daba a todas un objeto nuevo y se redibujaban todas: con una presentación, pdf.js
+  // dibujando cada página otra vez en el hilo de la interfaz, y la consola se trababa y parpadeaba.
+  let series = $derived(
+    content.kind === "text" ? JSON.stringify({ ...content, index: 0 }) : content.kind === "pdf" ? JSON.stringify({ ...content, page: 0, pages }) : "",
+  );
+  let thumbs = $derived.by((): OutputContent[] => {
+    void series;
+    return untrack(() => {
+      if (content.kind === "text") return content.slides.map((_, i) => ({ ...content, index: i }));
+      if (content.kind === "pdf") return Array.from({ length: pages ?? 0 }, (_, i) => ({ ...content, page: i + 1 }));
+      return [];
+    });
+  });
+
   // Mantiene visible la posición actual al avanzar, desplazando solo la tira de lado. scrollIntoView movía
   // también la columna (o la página, en ventana estrecha) hacia abajo con cada clic.
   $effect(() => {
@@ -53,7 +69,7 @@
 
 {#if content.kind === "text" && content.slides.length > 1}
   <ol class="thumbs {tone}" class:grid={layout === "grid"} bind:this={strip}>
-    {#each content.slides as _, i (i)}
+    {#each thumbs as thumb, i (i)}
       <li>
         <button
           class="thumb"
@@ -62,7 +78,7 @@
           {disabled}
           onclick={() => onselect(i + 1)}
         >
-          <span class="mini"><OutputView content={{ ...content, index: i }} {style} preview /></span>
+          <span class="mini"><OutputView content={thumb} {style} preview /></span>
           <span class="num">{i + 1}</span>
         </button>
       </li>
@@ -70,7 +86,7 @@
   </ol>
 {:else if content.kind === "pdf" && (pages ?? 0) > 1}
   <ol class="thumbs {tone}" class:grid={layout === "grid"} bind:this={strip}>
-    {#each { length: pages ?? 0 } as _, i (i)}
+    {#each thumbs as thumb, i (i)}
       <li>
         <button
           class="thumb"
@@ -79,7 +95,7 @@
           {disabled}
           onclick={() => onselect(i + 1)}
         >
-          <span class="mini"><OutputView content={{ ...content, page: i + 1 }} {style} preview /></span>
+          <span class="mini"><OutputView content={thumb} {style} preview /></span>
           <span class="num">{i + 1}</span>
         </button>
       </li>

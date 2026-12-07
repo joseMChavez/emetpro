@@ -99,7 +99,9 @@ pub fn close_output(app: AppHandle) -> Result<(), CommandError> {
 }
 
 // Se comprueba antes de enviar para que un archivo borrado o movido no deje la pantalla en un estado roto.
-#[tauri::command]
+// En un hilo aparte (async): mira el disco, y en el hilo principal trabaría la interfaz (en Windows, el mismo que
+// dibuja las ventanas).
+#[tauri::command(async)]
 pub fn set_output_content(
     app: AppHandle,
     state: State<'_, OutputStore>,
@@ -154,7 +156,7 @@ pub fn output_navigate(app: AppHandle, forward: bool) {
     let _ = app.emit(OUTPUT_NAVIGATE_EVENT, forward);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_output_style(app: AppHandle, state: State<'_, OutputStore>, mut style: OutputStyle) -> OutputState {
     // Un fondo o un logo que ya no existe (archivo movido, otro equipo) se quita en vez de dejar la pantalla rota.
     for image in [&mut style.background_image, &mut style.logo.image] {
