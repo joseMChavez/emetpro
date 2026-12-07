@@ -22,6 +22,8 @@
   /** La clave del QR de la banda (D-032), y con cuál se entró la última vez. */
   const BAND_STORAGE = "emetpro-remote-band";
   const ROLE_STORAGE = "emetpro-remote-role";
+  /** «Ver en grande antes de mostrar»: lo recuerda cada teléfono. */
+  const PEEK_STORAGE = "emetpro-remote-peek";
   /** Donde la guardaba la app cuando se llamaba Selah: así un teléfono ya emparejado no tiene que volver a escanear. */
   const LEGACY_KEY_STORAGE = "selah-remote-key";
   const RETRY_MS = [1000, 2000, 3000, 5000];
@@ -69,6 +71,13 @@
   /** Tras saltar desde la tira: para volver a donde se estaba con un toque (deshacer en vez de preguntar). */
   let undo = $state<{ from: number; to: number; strip: string } | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Con «Ver en grande antes de mostrar», tocar una página la abre en grande; solo se envía con «Mostrar». */
+  let peekFirst = $state(localStorage.getItem(PEEK_STORAGE) === "1");
+  /** La página abierta en grande, sin enviar todavía. */
+  let peek = $state<number | null>(null);
+  /** Acercada: la imagen al doble, para leer letra chica; se recorre con el dedo. */
+  let peekZoom = $state(false);
+  let swipe: { x: number; y: number } | null = null;
   /** Reintentos de cada miniatura que aún no estaba lista (la consola las dibuja poco a poco). */
   let thumbTries = $state<Record<number, number>>({});
   /** La pizarra (D-021). Los trazos no son reactivos (miles de números): `boardVersion` avisa de cada cambio. */
@@ -228,6 +237,44 @@
     undoTimer = setTimeout(clearUndo, UNDO_MS);
   }
 
+  function setPeekFirst(on: boolean) {
+    peekFirst = on;
+    localStorage.setItem(PEEK_STORAGE, on ? "1" : "0");
+  }
+
+  /** Tocar una página de la tira: en grande primero, si así se eligió; si no, directo. */
+  function choosePage(n: number) {
+    if (!peekFirst) return jump(n);
+    peekZoom = false;
+    peek = n;
+  }
+
+  function peekTo(n: number) {
+    if (strip?.kind !== "pages" || n < 1 || n > strip.total) return;
+    peekZoom = false;
+    peek = n;
+  }
+
+  function showPeek() {
+    if (peek === null) return;
+    jump(peek);
+    peek = null;
+  }
+
+  // Deslizar a un lado pasa de página (sin acercar: acercada, el dedo recorre la imagen).
+  function swipeStart(event: PointerEvent) {
+    swipe = peekZoom ? null : { x: event.clientX, y: event.clientY };
+  }
+
+  function swipeEnd(event: PointerEvent) {
+    if (!swipe || peek === null) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) peekTo(peek + (dx < 0 ? 1 : -1));
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) peekZoom = true;
+  }
+
   function goBack() {
     if (!undo) return;
     const from = undo.from;
@@ -377,6 +424,8 @@
     void stripId;
     thumbTries = {};
     if (undo && undo.strip !== stripId) clearUndo();
+    // Otra presentación (u otra cosa) en pantalla: la página abierta en grande ya no es de lo que hay.
+    peek = null;
   });
 
   // La posición actual a la vista en la tira, sin mover la página (scrollIntoView la desplazaría).
@@ -541,7 +590,7 @@
               {#each { length: strip.total } as _, i (i)}
                 {@const n = i + 1}
                 <li>
-                  <button class="thumb" aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => jump(n)}>
+                  <button class="thumb" aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => choosePage(n)}>
                     <span class="frame">
                       {#key thumbTries[n] ?? 0}
                         <img src={thumbUrl(strip.doc, n)} alt="" loading="lazy" onerror={() => thumbFailed(n)} />
@@ -562,6 +611,12 @@
               {/each}
             {/if}
           </ol>
+          {#if strip.kind === "pages"}
+            <label class="peek-first">
+              <input type="checkbox" checked={peekFirst} onchange={(e) => setPeekFirst(e.currentTarget.checked)} />
+              {t("remote.peekFirst")}
+            </label>
+          {/if}
         {/if}
         {#if status.studio}
           {@const studio = status.studio}
@@ -785,6 +840,43 @@
   />
 {/if}
 
+{#if peek !== null && strip?.kind === "pages"}
+  <!-- Una página en grande antes de enviarla: en la tira no se alcanza a leer. -->
+  {@const doc = strip.doc}
+  {@const total = strip.total}
+  {@const n = peek}
+  {@const live = position?.n === n}
+  <div class="peek" role="dialog" aria-modal="true" aria-label={t("position.page", { n, total })}>
+    <div class="peek-head">
+      <strong>{t("position.page", { n, total })}</strong>
+      {#if live}<span class="peek-live">{t("remote.onScreen")}</span>{/if}
+      <button class="btn" onclick={() => (peek = null)}>{t("remote.peekClose")}</button>
+    </div>
+    <div
+      class="peek-image"
+      class:zoomed={peekZoom}
+      role="presentation"
+      onpointerdown={swipeStart}
+      onpointerup={swipeEnd}
+      onpointercancel={() => (swipe = null)}
+    >
+      {#key `${doc}-${n}-${thumbTries[n] ?? 0}`}
+        <img src={thumbUrl(doc, n)} alt={t("position.page", { n, total })} draggable="false" onerror={() => thumbFailed(n)} />
+      {/key}
+    </div>
+    {#if peekZoom}
+      <button class="btn peek-unzoom" onclick={() => (peekZoom = false)}>{t("remote.peekFit")}</button>
+    {:else}
+      <p class="muted small peek-hint">{t("remote.peekZoom")}</p>
+    {/if}
+    <div class="peek-actions">
+      <button class="btn big" onclick={() => peekTo(n - 1)} disabled={n <= 1} aria-label={t("remote.peekPrevious")}>‹</button>
+      <button class="btn primary big" onclick={showPeek} disabled={connection !== "open" || live}>{live ? t("remote.peekAlready") : t("remote.peekShow")}</button>
+      <button class="btn big" onclick={() => peekTo(n + 1)} disabled={n >= total} aria-label={t("remote.peekNext")}>›</button>
+    </div>
+  </div>
+{/if}
+
 {#if asking}
   {@const request = asking}
   <div class="backdrop" role="presentation" onclick={() => (asking = null)}>
@@ -943,6 +1035,33 @@
   .now .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
   .backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 50%); }
   .confirm { width: min(460px, 100%); max-height: 80vh; overflow: auto; }
+  .peek-first { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+  .peek-first input { width: 20px; height: 20px; accent-color: var(--accent); }
+  /* La página en grande: toda la pantalla, la imagen tan grande como quepa y los botones a mano del pulgar. */
+  .peek {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    color: #fff;
+    background: #000;
+  }
+  .peek-head { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+  .peek-head strong { flex: 1; font-variant-numeric: tabular-nums; }
+  .peek-live { padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; color: #fff; background: var(--live); }
+  .peek-image { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; user-select: none; }
+  .peek-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  /* Acercada: al doble, y el dedo la recorre (desplazamiento normal). */
+  .peek-image.zoomed { display: block; overflow: auto; touch-action: pan-x pan-y; }
+  .peek-image.zoomed img { max-width: none; max-height: none; width: 200%; }
+  .peek-hint { margin: 0; text-align: center; color: rgb(255 255 255 / 60%); }
+  .peek-unzoom { align-self: center; }
+  .peek-actions { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; }
+  .peek-actions .btn.big { min-height: 64px; font-size: 18px; }
+  .peek-actions .btn.big:first-child, .peek-actions .btn.big:last-child { font-size: 28px; }
 
   /* Tablet en vertical: una columna a todo el ancho, con la pantalla más grande. */
   @media (min-width: 700px) {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 /// Más páginas que esto no se guardan (un PDF enorme no debe llenar la memoria).
 pub const MAX_PAGES: u32 = 1000;
-/// Una miniatura de unos 480 px en JPEG pesa decenas de KB; más que esto no es una miniatura.
+/// Una miniatura de unos 800 px en JPEG pesa unos cientos de KB como mucho; más que esto no es una miniatura.
 pub const MAX_BYTES: usize = 1024 * 1024;
 /// El id del documento lo inventa la consola (un UUID): más largo no es uno.
 const MAX_DOC: usize = 64;
