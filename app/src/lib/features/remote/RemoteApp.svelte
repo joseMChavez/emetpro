@@ -22,8 +22,8 @@
   /** La clave del QR de la banda (D-032), y con cuál se entró la última vez. */
   const BAND_STORAGE = "emetpro-remote-band";
   const ROLE_STORAGE = "emetpro-remote-role";
-  /** «Ver en grande antes de mostrar»: lo recuerda cada teléfono. */
-  const PEEK_STORAGE = "emetpro-remote-peek";
+  /** La pestaña elegida con una presentación (Vista previa o En pantalla): la recuerda cada teléfono. */
+  const PEEK_STORAGE = "emetpro-remote-preview-tab";
   /** Donde la guardaba la app cuando se llamaba Selah: así un teléfono ya emparejado no tiene que volver a escanear. */
   const LEGACY_KEY_STORAGE = "selah-remote-key";
   const RETRY_MS = [1000, 2000, 3000, 5000];
@@ -71,10 +71,13 @@
   /** Tras saltar desde la tira: para volver a donde se estaba con un toque (deshacer en vez de preguntar). */
   let undo = $state<{ from: number; to: number; strip: string } | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Con «Ver en grande antes de mostrar», tocar una página la abre en grande; solo se envía con «Mostrar». */
-  let peekFirst = $state(localStorage.getItem(PEEK_STORAGE) === "1");
-  /** La página abierta en grande, sin enviar todavía. */
+  /** Con una presentación, pestañas como en la consola: en «Vista previa», tocar una página la muestra en grande
+   *  sin enviarla (en la tira no se alcanza a leer); en «En pantalla», tocarla la envía. */
+  let previewTab = $state(localStorage.getItem(PEEK_STORAGE) === "1");
+  /** La página en la vista previa, sin enviar todavía; null: la que está en pantalla. */
   let peek = $state<number | null>(null);
+  /** La vista previa a toda la pantalla, para leerla y acercarla. */
+  let enlarged = $state(false);
   /** Acercada: la imagen al doble, para leer letra chica; se recorre con el dedo. */
   let peekZoom = $state(false);
   let swipe: { x: number; y: number } | null = null;
@@ -237,14 +240,14 @@
     undoTimer = setTimeout(clearUndo, UNDO_MS);
   }
 
-  function setPeekFirst(on: boolean) {
-    peekFirst = on;
+  function setPreviewTab(on: boolean) {
+    previewTab = on;
     localStorage.setItem(PEEK_STORAGE, on ? "1" : "0");
   }
 
-  /** Tocar una página de la tira: en grande primero, si así se eligió; si no, directo. */
+  /** Tocar una página de la tira: en la vista previa se mira; en pantalla, se envía. */
   function choosePage(n: number) {
-    if (!peekFirst) return jump(n);
+    if (!previewTab) return jump(n);
     peekZoom = false;
     peek = n;
   }
@@ -258,7 +261,7 @@
   function showPeek() {
     if (peek === null) return;
     jump(peek);
-    peek = null;
+    enlarged = false;
   }
 
   // Deslizar a un lado pasa de página (sin acercar: acercada, el dedo recorre la imagen).
@@ -424,8 +427,9 @@
     void stripId;
     thumbTries = {};
     if (undo && undo.strip !== stripId) clearUndo();
-    // Otra presentación (u otra cosa) en pantalla: la página abierta en grande ya no es de lo que hay.
+    // Otra presentación (u otra cosa) en pantalla: la vista previa vuelve a la página que se ve.
     peek = null;
+    enlarged = false;
   });
 
   // La posición actual a la vista en la tira, sin mover la página (scrollIntoView la desplazaría).
@@ -546,8 +550,16 @@
 
     <section class="card live" aria-live="polite">
       <div class="live-head">
-        <h2>{t("remote.onScreen")}</h2>
-        {#if position}<span class="muted small">{positionLabel()}</span>{/if}
+        {#if strip?.kind === "pages"}
+          <!-- Como en la consola: Vista previa y En pantalla. -->
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected={previewTab} onclick={() => setPreviewTab(true)}>{t("stage.preview")}</button>
+            <button role="tab" class="live-tab" aria-selected={!previewTab} onclick={() => setPreviewTab(false)}>{t("remote.onScreen")}</button>
+          </div>
+        {:else}
+          <h2>{t("remote.onScreen")}</h2>
+        {/if}
+        {#if position && !(previewTab && strip?.kind === "pages")}<span class="muted small">{positionLabel()}</span>{/if}
         <!-- Dibujar sobre lo que está en pantalla, o en una hoja en blanco (D-021). -->
         <button class="btn board-open" onclick={() => (drawing = true)} disabled={connection !== "open" || !status}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1ZM14 7l3 3" /></svg>
@@ -562,24 +574,32 @@
           <p class="ref">{live.reference} <span class="muted small">{live.version}</span></p>
           <p class="text">{live.text}</p>
         {:else if live.kind === "pdf"}
-          <!-- Espejo de la pantalla: la página que ve la congregación. -->
-          <div class="screen">
-            {#if strip?.kind === "pages" && position}
-              {#key `${strip.doc}-${position.n}-${thumbTries[position.n] ?? 0}`}
-                <img src={thumbUrl(strip.doc, position.n)} alt={positionLabel()} onerror={() => position && thumbFailed(position.n)} />
+          {#if previewTab && strip?.kind === "pages" && position}
+            <!-- Vista previa: la página elegida en la tira, sin enviar. Tocarla la abre a toda la pantalla. -->
+            {@const n = peek ?? position.n}
+            <button class="screen preview" onclick={() => ((peekZoom = false), (enlarged = true))} aria-label={t("remote.peekEnlarge", { n, total: strip.total })}>
+              {#key `${strip.doc}-${n}-${thumbTries[n] ?? 0}`}
+                <img src={thumbUrl(strip.doc, n)} alt="" onerror={() => thumbFailed(n)} />
               {/key}
-            {/if}
-            <span class="screen-num" aria-hidden="true">{position?.n ?? ""}</span>
-          </div>
-          <div class="pdf-row">
-            <p class="ref small">{t("remote.presentation", { name: live.name })}</p>
-            {#if strip?.kind === "pages"}
-              <label class="peek-first">
-                <input type="checkbox" checked={peekFirst} onchange={(e) => setPeekFirst(e.currentTarget.checked)} />
-                {t("remote.peekFirst")}
-              </label>
-            {/if}
-          </div>
+              <span class="screen-num" aria-hidden="true">{n}</span>
+              <span class="enlarge" aria-hidden="true">⤢</span>
+            </button>
+            <div class="preview-row">
+              <span class="small">{t("position.page", { n, total: strip.total })}</span>
+              <button class="btn primary" onclick={showPeek} disabled={connection !== "open" || n === position.n}>{n === position.n ? t("remote.peekAlready") : t("remote.peekShow")}</button>
+            </div>
+          {:else}
+            <!-- Espejo de la pantalla: la página que ve la congregación. -->
+            <div class="screen">
+              {#if strip?.kind === "pages" && position}
+                {#key `${strip.doc}-${position.n}-${thumbTries[position.n] ?? 0}`}
+                  <img src={thumbUrl(strip.doc, position.n)} alt={positionLabel()} onerror={() => position && thumbFailed(position.n)} />
+                {/key}
+              {/if}
+              <span class="screen-num" aria-hidden="true">{position?.n ?? ""}</span>
+            </div>
+          {/if}
+          <p class="ref small">{t("remote.presentation", { name: live.name })}</p>
         {:else if live.kind === "text"}
           <p class="text">{live.text}</p>
         {:else if live.kind === "other"}
@@ -598,7 +618,7 @@
               {#each { length: strip.total } as _, i (i)}
                 {@const n = i + 1}
                 <li>
-                  <button class="thumb" aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => choosePage(n)}>
+                  <button class="thumb" class:previewed={previewTab && n === (peek ?? position.n)} aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => choosePage(n)}>
                     <span class="frame">
                       {#key thumbTries[n] ?? 0}
                         <img src={thumbUrl(strip.doc, n)} alt="" loading="lazy" onerror={() => thumbFailed(n)} />
@@ -842,17 +862,17 @@
   />
 {/if}
 
-{#if peek !== null && strip?.kind === "pages"}
-  <!-- Una página en grande antes de enviarla: en la tira no se alcanza a leer. -->
+{#if enlarged && strip?.kind === "pages" && position}
+  <!-- La vista previa a toda la pantalla: para leer letra chica antes de enviarla. -->
   {@const doc = strip.doc}
   {@const total = strip.total}
-  {@const n = peek}
+  {@const n = peek ?? position.n}
   {@const live = position?.n === n}
   <div class="peek" role="dialog" aria-modal="true" aria-label={t("position.page", { n, total })}>
     <div class="peek-head">
       <strong>{t("position.page", { n, total })}</strong>
       {#if live}<span class="peek-live">{t("remote.onScreen")}</span>{/if}
-      <button class="btn" onclick={() => (peek = null)}>{t("remote.peekClose")}</button>
+      <button class="btn" onclick={() => (enlarged = false)}>{t("remote.peekClose")}</button>
     </div>
     <div
       class="peek-image"
@@ -1040,11 +1060,16 @@
   .now .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
   .backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 50%); }
   .confirm { width: min(460px, 100%); max-height: 80vh; overflow: auto; }
-  /* La casilla junto al nombre (y debajo, si no cabe): no le quita una fila entera a la pantalla. */
-  .pdf-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
-  .pdf-row .ref { min-width: 0; overflow-wrap: anywhere; }
-  .peek-first { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
-  .peek-first input { width: 20px; height: 20px; accent-color: var(--accent); }
+  /* Vista previa | En pantalla, como en la consola. */
+  .tabs { flex: 1; min-width: 0; display: flex; gap: 4px; }
+  .tabs button { min-height: 40px; padding: 0 12px; font: inherit; font-size: 15px; font-weight: 650; color: var(--muted); background: transparent; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tabs button.live-tab[aria-selected="true"] { border-bottom-color: var(--live); }
+  /* La vista previa: azul (no rojo), porque aún no está en pantalla. */
+  .screen.preview { padding: 0; border: 2px solid var(--accent); outline: none; font: inherit; cursor: zoom-in; }
+  .screen .enlarge { position: absolute; right: 8px; bottom: 6px; padding: 2px 8px; border-radius: 6px; color: #fff; background: rgb(0 0 0 / 55%); font-size: 18px; }
+  .preview-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .preview-row .btn { min-height: 48px; }
   /* La página en grande: toda la pantalla, la imagen tan grande como quepa y los botones a mano del pulgar. */
   .peek {
     position: fixed;
@@ -1098,6 +1123,8 @@
     .remote .screen { max-height: calc(100dvh - 400px); min-height: 180px; }
     /* Con tira, la pantalla cede lo justo para que la tira se vea entera sin desplazar la tarjeta. */
     .remote .live:has(.strip.pages) .screen { max-height: calc(100dvh - 445px); min-height: 140px; }
+    /* En la vista previa, además, la fila con «Mostrar en pantalla». */
+    .remote .live:has(.screen.preview) .screen { max-height: calc(100dvh - 500px); }
   }
 
   /* Teléfono apaisado: poca altura. Los cuatro botones en una fila, la pantalla a la medida y espacio para la muesca. */
@@ -1167,6 +1194,7 @@
   .chip .num { flex: none; font-size: 13px; font-weight: 750; color: var(--muted); font-variant-numeric: tabular-nums; }
   .chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
   /* La posición actual: borde rojo de «en vivo» y número destacado (no solo color). */
+  .thumb.previewed { border-color: var(--accent); }
   .thumb[aria-current="true"], .chip[aria-current="true"] { border-color: var(--live); background: var(--live-soft); }
   .thumb[aria-current="true"] .num, .chip[aria-current="true"] .num { color: var(--live); font-weight: 800; }
   .thumb:disabled, .chip:disabled { opacity: 0.55; }

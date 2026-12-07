@@ -825,7 +825,7 @@ const es = {
   "remote.step.slide": "Diapositiva {n}",
   "remote.step.verse": "Versículo {n}",
   "remote.undo": "↩ Volver a {step}",
-  "remote.peekFirst": "Ver en grande antes de mostrar",
+  "remote.peekEnlarge": "Ver la página {n} de {total} a toda la pantalla",
   "remote.peekShow": "Mostrar en pantalla",
   "remote.peekAlready": "Ya está en pantalla",
   "remote.peekClose": "Cerrar",

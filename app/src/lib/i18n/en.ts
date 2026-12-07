@@ -826,7 +826,7 @@ const en: Record<MessageKey, string> = {
   "remote.step.slide": "Slide {n}",
   "remote.step.verse": "Verse {n}",
   "remote.undo": "↩ Back to {step}",
-  "remote.peekFirst": "See it large before showing",
+  "remote.peekEnlarge": "See page {n} of {total} full screen",
   "remote.peekShow": "Show on screen",
   "remote.peekAlready": "Already on screen",
   "remote.peekClose": "Close",
