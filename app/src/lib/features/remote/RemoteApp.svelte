@@ -22,6 +22,8 @@
   /** La clave del QR de la banda (D-032), y con cuál se entró la última vez. */
   const BAND_STORAGE = "emetpro-remote-band";
   const ROLE_STORAGE = "emetpro-remote-role";
+  /** La pestaña elegida con una presentación (Vista previa o En pantalla): la recuerda cada teléfono. */
+  const PEEK_STORAGE = "emetpro-remote-preview-tab";
   /** Donde la guardaba la app cuando se llamaba Selah: así un teléfono ya emparejado no tiene que volver a escanear. */
   const LEGACY_KEY_STORAGE = "selah-remote-key";
   const RETRY_MS = [1000, 2000, 3000, 5000];
@@ -69,6 +71,16 @@
   /** Tras saltar desde la tira: para volver a donde se estaba con un toque (deshacer en vez de preguntar). */
   let undo = $state<{ from: number; to: number; strip: string } | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Con una presentación, pestañas como en la consola: en «Vista previa», tocar una página la muestra en grande
+   *  sin enviarla (en la tira no se alcanza a leer); en «En pantalla», tocarla la envía. */
+  let previewTab = $state(localStorage.getItem(PEEK_STORAGE) === "1");
+  /** La página en la vista previa, sin enviar todavía; null: la que está en pantalla. */
+  let peek = $state<number | null>(null);
+  /** La vista previa a toda la pantalla, para leerla y acercarla. */
+  let enlarged = $state(false);
+  /** Acercada: la imagen al doble, para leer letra chica; se recorre con el dedo. */
+  let peekZoom = $state(false);
+  let swipe: { x: number; y: number } | null = null;
   /** Reintentos de cada miniatura que aún no estaba lista (la consola las dibuja poco a poco). */
   let thumbTries = $state<Record<number, number>>({});
   /** La pizarra (D-021). Los trazos no son reactivos (miles de números): `boardVersion` avisa de cada cambio. */
@@ -228,6 +240,44 @@
     undoTimer = setTimeout(clearUndo, UNDO_MS);
   }
 
+  function setPreviewTab(on: boolean) {
+    previewTab = on;
+    localStorage.setItem(PEEK_STORAGE, on ? "1" : "0");
+  }
+
+  /** Tocar una página de la tira: en la vista previa se mira; en pantalla, se envía. */
+  function choosePage(n: number) {
+    if (!previewTab) return jump(n);
+    peekZoom = false;
+    peek = n;
+  }
+
+  function peekTo(n: number) {
+    if (strip?.kind !== "pages" || n < 1 || n > strip.total) return;
+    peekZoom = false;
+    peek = n;
+  }
+
+  function showPeek() {
+    if (peek === null) return;
+    jump(peek);
+    enlarged = false;
+  }
+
+  // Deslizar a un lado pasa de página (sin acercar: acercada, el dedo recorre la imagen).
+  function swipeStart(event: PointerEvent) {
+    swipe = peekZoom ? null : { x: event.clientX, y: event.clientY };
+  }
+
+  function swipeEnd(event: PointerEvent) {
+    if (!swipe || peek === null) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) peekTo(peek + (dx < 0 ? 1 : -1));
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) peekZoom = true;
+  }
+
   function goBack() {
     if (!undo) return;
     const from = undo.from;
@@ -377,6 +427,9 @@
     void stripId;
     thumbTries = {};
     if (undo && undo.strip !== stripId) clearUndo();
+    // Otra presentación (u otra cosa) en pantalla: la vista previa vuelve a la página que se ve.
+    peek = null;
+    enlarged = false;
   });
 
   // La posición actual a la vista en la tira, sin mover la página (scrollIntoView la desplazaría).
@@ -497,8 +550,16 @@
 
     <section class="card live" aria-live="polite">
       <div class="live-head">
-        <h2>{t("remote.onScreen")}</h2>
-        {#if position}<span class="muted small">{positionLabel()}</span>{/if}
+        {#if strip?.kind === "pages"}
+          <!-- Como en la consola: Vista previa y En pantalla. -->
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected={previewTab} onclick={() => setPreviewTab(true)}>{t("stage.preview")}</button>
+            <button role="tab" class="live-tab" aria-selected={!previewTab} onclick={() => setPreviewTab(false)}>{t("remote.onScreen")}</button>
+          </div>
+        {:else}
+          <h2>{t("remote.onScreen")}</h2>
+        {/if}
+        {#if position && !(previewTab && strip?.kind === "pages")}<span class="muted small">{positionLabel()}</span>{/if}
         <!-- Dibujar sobre lo que está en pantalla, o en una hoja en blanco (D-021). -->
         <button class="btn board-open" onclick={() => (drawing = true)} disabled={connection !== "open" || !status}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1ZM14 7l3 3" /></svg>
@@ -513,15 +574,31 @@
           <p class="ref">{live.reference} <span class="muted small">{live.version}</span></p>
           <p class="text">{live.text}</p>
         {:else if live.kind === "pdf"}
-          <!-- Espejo de la pantalla: la página que ve la congregación. -->
-          <div class="screen">
-            {#if strip?.kind === "pages" && position}
-              {#key `${strip.doc}-${position.n}-${thumbTries[position.n] ?? 0}`}
-                <img src={thumbUrl(strip.doc, position.n)} alt={positionLabel()} onerror={() => position && thumbFailed(position.n)} />
+          {#if previewTab && strip?.kind === "pages" && position}
+            <!-- Vista previa: la página elegida en la tira, sin enviar. Tocarla la abre a toda la pantalla. -->
+            {@const n = peek ?? position.n}
+            <button class="screen preview" onclick={() => ((peekZoom = false), (enlarged = true))} aria-label={t("remote.peekEnlarge", { n, total: strip.total })}>
+              {#key `${strip.doc}-${n}-${thumbTries[n] ?? 0}`}
+                <img src={thumbUrl(strip.doc, n)} alt="" onerror={() => thumbFailed(n)} />
               {/key}
-            {/if}
-            <span class="screen-num" aria-hidden="true">{position?.n ?? ""}</span>
-          </div>
+              <span class="screen-num" aria-hidden="true">{n}</span>
+              <span class="enlarge" aria-hidden="true">⤢</span>
+            </button>
+            <div class="preview-row">
+              <span class="small">{t("position.page", { n, total: strip.total })}</span>
+              <button class="btn primary" onclick={showPeek} disabled={connection !== "open" || n === position.n}>{n === position.n ? t("remote.peekAlready") : t("remote.peekShow")}</button>
+            </div>
+          {:else}
+            <!-- Espejo de la pantalla: la página que ve la congregación. -->
+            <div class="screen">
+              {#if strip?.kind === "pages" && position}
+                {#key `${strip.doc}-${position.n}-${thumbTries[position.n] ?? 0}`}
+                  <img src={thumbUrl(strip.doc, position.n)} alt={positionLabel()} onerror={() => position && thumbFailed(position.n)} />
+                {/key}
+              {/if}
+              <span class="screen-num" aria-hidden="true">{position?.n ?? ""}</span>
+            </div>
+          {/if}
           <p class="ref small">{t("remote.presentation", { name: live.name })}</p>
         {:else if live.kind === "text"}
           <p class="text">{live.text}</p>
@@ -541,7 +618,7 @@
               {#each { length: strip.total } as _, i (i)}
                 {@const n = i + 1}
                 <li>
-                  <button class="thumb" aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => jump(n)}>
+                  <button class="thumb" class:previewed={previewTab && n === (peek ?? position.n)} aria-current={n === position.n} aria-label={t("position.page", { n, total: strip.total })} disabled={connection !== "open"} onclick={() => choosePage(n)}>
                     <span class="frame">
                       {#key thumbTries[n] ?? 0}
                         <img src={thumbUrl(strip.doc, n)} alt="" loading="lazy" onerror={() => thumbFailed(n)} />
@@ -785,6 +862,43 @@
   />
 {/if}
 
+{#if enlarged && strip?.kind === "pages" && position}
+  <!-- La vista previa a toda la pantalla: para leer letra chica antes de enviarla. -->
+  {@const doc = strip.doc}
+  {@const total = strip.total}
+  {@const n = peek ?? position.n}
+  {@const live = position?.n === n}
+  <div class="peek" role="dialog" aria-modal="true" aria-label={t("position.page", { n, total })}>
+    <div class="peek-head">
+      <strong>{t("position.page", { n, total })}</strong>
+      {#if live}<span class="peek-live">{t("remote.onScreen")}</span>{/if}
+      <button class="btn" onclick={() => (enlarged = false)}>{t("remote.peekClose")}</button>
+    </div>
+    <div
+      class="peek-image"
+      class:zoomed={peekZoom}
+      role="presentation"
+      onpointerdown={swipeStart}
+      onpointerup={swipeEnd}
+      onpointercancel={() => (swipe = null)}
+    >
+      {#key `${doc}-${n}-${thumbTries[n] ?? 0}`}
+        <img src={thumbUrl(doc, n)} alt={t("position.page", { n, total })} draggable="false" onerror={() => thumbFailed(n)} />
+      {/key}
+    </div>
+    {#if peekZoom}
+      <button class="btn peek-unzoom" onclick={() => (peekZoom = false)}>{t("remote.peekFit")}</button>
+    {:else}
+      <p class="muted small peek-hint">{t("remote.peekZoom")}</p>
+    {/if}
+    <div class="peek-actions">
+      <button class="btn big" onclick={() => peekTo(n - 1)} disabled={n <= 1} aria-label={t("remote.peekPrevious")}>‹</button>
+      <button class="btn primary big" onclick={showPeek} disabled={connection !== "open" || live}>{live ? t("remote.peekAlready") : t("remote.peekShow")}</button>
+      <button class="btn big" onclick={() => peekTo(n + 1)} disabled={n >= total} aria-label={t("remote.peekNext")}>›</button>
+    </div>
+  </div>
+{/if}
+
 {#if asking}
   {@const request = asking}
   <div class="backdrop" role="presentation" onclick={() => (asking = null)}>
@@ -830,6 +944,9 @@
   .conn.ok .dot { background: var(--ok); }
   .notice { padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); }
   .card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  /* Sin encoger: la pantalla y la tira recortan su contenido, y en una tarjeta de alto limitado (apaisado) se
+     aplastaban hasta casi desaparecer. Si no cabe, la tarjeta se desplaza. */
+  .live > * { flex-shrink: 0; }
   .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   h2 { font-size: 15px; margin: 0; }
   .live-head { display: flex; align-items: center; gap: 8px; }
@@ -943,6 +1060,41 @@
   .now .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
   .backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 50%); }
   .confirm { width: min(460px, 100%); max-height: 80vh; overflow: auto; }
+  /* Vista previa | En pantalla, como en la consola. */
+  .tabs { flex: 1; min-width: 0; display: flex; gap: 4px; }
+  .tabs button { min-height: 40px; padding: 0 12px; font: inherit; font-size: 15px; font-weight: 650; color: var(--muted); background: transparent; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tabs button.live-tab[aria-selected="true"] { border-bottom-color: var(--live); }
+  /* La vista previa: azul (no rojo), porque aún no está en pantalla. */
+  .screen.preview { padding: 0; border: 2px solid var(--accent); outline: none; font: inherit; cursor: zoom-in; }
+  .screen .enlarge { position: absolute; right: 8px; bottom: 6px; padding: 2px 8px; border-radius: 6px; color: #fff; background: rgb(0 0 0 / 55%); font-size: 18px; }
+  .preview-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .preview-row .btn { min-height: 48px; }
+  /* La página en grande: toda la pantalla, la imagen tan grande como quepa y los botones a mano del pulgar. */
+  .peek {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    color: #fff;
+    background: #000;
+  }
+  .peek-head { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+  .peek-head strong { flex: 1; font-variant-numeric: tabular-nums; }
+  .peek-live { padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; color: #fff; background: var(--live); }
+  .peek-image { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; user-select: none; }
+  .peek-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  /* Acercada: al doble, y el dedo la recorre (desplazamiento normal). */
+  .peek-image.zoomed { display: block; overflow: auto; touch-action: pan-x pan-y; }
+  .peek-image.zoomed img { max-width: none; max-height: none; width: 200%; }
+  .peek-hint { margin: 0; text-align: center; color: rgb(255 255 255 / 60%); }
+  .peek-unzoom { align-self: center; }
+  .peek-actions { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; }
+  .peek-actions .btn.big { min-height: 64px; font-size: 18px; }
+  .peek-actions .btn.big:first-child, .peek-actions .btn.big:last-child { font-size: 28px; }
 
   /* Tablet en vertical: una columna a todo el ancho, con la pantalla más grande. */
   @media (min-width: 700px) {
@@ -969,6 +1121,10 @@
     }
     .side { grid-column: 2; }
     .remote .screen { max-height: calc(100dvh - 400px); min-height: 180px; }
+    /* Con tira, la pantalla cede lo justo para que la tira se vea entera sin desplazar la tarjeta. */
+    .remote .live:has(.strip.pages) .screen { max-height: calc(100dvh - 445px); min-height: 140px; }
+    /* En la vista previa, además, la fila con «Mostrar en pantalla». */
+    .remote .live:has(.screen.preview) .screen { max-height: calc(100dvh - 500px); }
   }
 
   /* Teléfono apaisado: poca altura. Los cuatro botones en una fila, la pantalla a la medida y espacio para la muesca. */
@@ -984,8 +1140,11 @@
       padding: 6px calc(16px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
     }
     .controls .btn, .controls .btn.big { min-height: 52px; font-size: 16px; }
-    .live { max-height: calc(100dvh - 140px - env(safe-area-inset-bottom)); }
+    /* Tan poca altura (más con la barra del navegador) que la tarjeta fija obligaba a desplazarla por dentro para
+       llegar a la tira: aquí se desplaza la página entera, como cualquier otra. */
+    .live { position: static; max-height: none; overflow: visible; }
     .remote .screen { max-height: calc(100dvh - 220px); min-height: 120px; }
+    .remote .live:has(.strip.pages) .screen { max-height: calc(100dvh - 375px); min-height: 100px; }
   }
   /* Espejo de la pantalla: 16:9 desde el principio para que nada salte mientras llega la imagen. */
   .screen {
@@ -1035,6 +1194,7 @@
   .chip .num { flex: none; font-size: 13px; font-weight: 750; color: var(--muted); font-variant-numeric: tabular-nums; }
   .chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
   /* La posición actual: borde rojo de «en vivo» y número destacado (no solo color). */
+  .thumb.previewed { border-color: var(--accent); }
   .thumb[aria-current="true"], .chip[aria-current="true"] { border-color: var(--live); background: var(--live-soft); }
   .thumb[aria-current="true"] .num, .chip[aria-current="true"] .num { color: var(--live); font-weight: 800; }
   .thumb:disabled, .chip:disabled { opacity: 0.55; }

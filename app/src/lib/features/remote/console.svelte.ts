@@ -24,8 +24,9 @@ import type { RemoteChords } from "./protocol";
 import { layerKey } from "./board";
 
 const MAX_ITEMS = 6;
-/** Ancho de las miniaturas para el teléfono: nítidas en la vista grande, ligeras para el Wi‑Fi. */
-const THUMB_WIDTH = 480;
+/** Ancho de las miniaturas para el teléfono: legibles al ver una página en grande (y acercarla), ligeras para el
+ *  Wi‑Fi. Con 480 la letra de una diapositiva no se alcanzaba a leer. */
+const THUMB_WIDTH = 800;
 /** Largo máximo de la etiqueta de una diapositiva de texto en la tira del teléfono. */
 const LABEL_CHARS = 40;
 
