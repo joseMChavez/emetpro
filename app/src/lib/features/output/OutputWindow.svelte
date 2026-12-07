@@ -5,6 +5,7 @@
   import { platform, type OutputContent, type OutputStyle, type StudioTime } from "$lib/platform";
   import { activeWord } from "$lib/features/studio/timeline";
   import { t } from "$lib/i18n/index.svelte";
+  import { sameValue } from "$lib/core/unchanged";
 
   let content = $state<OutputContent>({ kind: "empty" });
   let style = $state<OutputStyle>(DEFAULT_STYLE);
@@ -76,9 +77,10 @@
   onMount(() => {
     measure();
     // Recupera lo que estaba en pantalla si la ventana se recarga.
+    // Solo lo que cambió: un aviso que no cambia lo que se ve (abrir el chat, un ajuste) no redibuja la pantalla.
     const apply = (state: { content: OutputContent; style: OutputStyle }) => {
-      content = state.content;
-      style = state.style;
+      if (!sameValue(content, state.content)) content = state.content;
+      if (!sameValue(style, state.style)) style = state.style;
     };
     platform.getOutputState().then(apply);
     const unlisten = platform.onOutputState(apply);

@@ -26,7 +26,11 @@ export async function pageCount(url: string): Promise<number> {
   return (await loadPdf(url)).numPages;
 }
 
-/** Dibuja la página ajustada (sin recortar) al tamaño del contenedor. Devuelve false si se canceló. */
+/**
+ * Dibuja la página ajustada (sin recortar) al tamaño del contenedor. Devuelve false si se canceló.
+ * Se dibuja en un canvas aparte y se copia al final: cambiar el tamaño del visible lo borra, y mientras pdf.js
+ * dibujaba se veía en blanco (un parpadeo en la pantalla y en cada miniatura).
+ */
 export async function renderPage(
   url: string,
   pageNumber: number,
@@ -42,19 +46,27 @@ export async function renderPage(
   const fit = Math.min(box.width / base.width, box.height / base.height);
   const dpr = window.devicePixelRatio || 1;
   const viewport = page.getViewport({ scale: fit * dpr });
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
-  canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-  canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+  const drawn = document.createElement("canvas");
+  drawn.width = Math.floor(viewport.width);
+  drawn.height = Math.floor(viewport.height);
 
-  const task = page.render({ canvas, viewport });
+  const task = page.render({ canvas: drawn, viewport });
   signal.addEventListener("abort", () => task.cancel(), { once: true });
   try {
     await task.promise;
+    if (signal.aborted) return false;
+    canvas.width = drawn.width;
+    canvas.height = drawn.height;
+    canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
+    canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+    canvas.getContext("2d")?.drawImage(drawn, 0, 0);
     return true;
   } catch (e) {
     if (e instanceof RenderingCancelledException) return false;
     throw e;
+  } finally {
+    // Soltar la memoria del canvas aparte enseguida (WebKit la retiene si no).
+    drawn.width = drawn.height = 0;
   }
 }
 

@@ -380,10 +380,15 @@
     return () => clearInterval(timer);
   });
 
+  /** La página que se dibuja: un número, para que el dibujo dependa solo de ella y no del objeto del contenido. */
+  let pdfPage = $derived(content.kind === "pdf" ? content.page : 0);
+
+  // Se vuelve a dibujar solo si cambia el archivo, la página o el tamaño: dibujar con pdf.js ocupa el hilo de la
+  // interfaz, y antes cualquier aviso (otro objeto con lo mismo) redibujaba la página y todas las miniaturas.
   $effect(() => {
-    if (!canvas || content.kind !== "pdf" || width === 0 || height === 0) return;
+    if (!canvas || pdfPage === 0 || width === 0 || height === 0) return;
     const controller = new AbortController();
-    renderPage(src, content.page, canvas, { width, height }, controller.signal).catch(() =>
+    renderPage(src, pdfPage, canvas, { width, height }, controller.signal).catch(() =>
       onerror?.(t("error.pdf", { name })),
     );
     return () => controller.abort();
