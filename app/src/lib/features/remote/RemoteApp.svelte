@@ -571,7 +571,15 @@
             {/if}
             <span class="screen-num" aria-hidden="true">{position?.n ?? ""}</span>
           </div>
-          <p class="ref small">{t("remote.presentation", { name: live.name })}</p>
+          <div class="pdf-row">
+            <p class="ref small">{t("remote.presentation", { name: live.name })}</p>
+            {#if strip?.kind === "pages"}
+              <label class="peek-first">
+                <input type="checkbox" checked={peekFirst} onchange={(e) => setPeekFirst(e.currentTarget.checked)} />
+                {t("remote.peekFirst")}
+              </label>
+            {/if}
+          </div>
         {:else if live.kind === "text"}
           <p class="text">{live.text}</p>
         {:else if live.kind === "other"}
@@ -611,12 +619,6 @@
               {/each}
             {/if}
           </ol>
-          {#if strip.kind === "pages"}
-            <label class="peek-first">
-              <input type="checkbox" checked={peekFirst} onchange={(e) => setPeekFirst(e.currentTarget.checked)} />
-              {t("remote.peekFirst")}
-            </label>
-          {/if}
         {/if}
         {#if status.studio}
           {@const studio = status.studio}
@@ -922,6 +924,9 @@
   .conn.ok .dot { background: var(--ok); }
   .notice { padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); }
   .card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  /* Sin encoger: la pantalla y la tira recortan su contenido, y en una tarjeta de alto limitado (apaisado) se
+     aplastaban hasta casi desaparecer. Si no cabe, la tarjeta se desplaza. */
+  .live > * { flex-shrink: 0; }
   .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   h2 { font-size: 15px; margin: 0; }
   .live-head { display: flex; align-items: center; gap: 8px; }
@@ -1035,7 +1040,10 @@
   .now .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
   .backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 50%); }
   .confirm { width: min(460px, 100%); max-height: 80vh; overflow: auto; }
-  .peek-first { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+  /* La casilla junto al nombre (y debajo, si no cabe): no le quita una fila entera a la pantalla. */
+  .pdf-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+  .pdf-row .ref { min-width: 0; overflow-wrap: anywhere; }
+  .peek-first { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
   .peek-first input { width: 20px; height: 20px; accent-color: var(--accent); }
   /* La página en grande: toda la pantalla, la imagen tan grande como quepa y los botones a mano del pulgar. */
   .peek {
@@ -1088,6 +1096,8 @@
     }
     .side { grid-column: 2; }
     .remote .screen { max-height: calc(100dvh - 400px); min-height: 180px; }
+    /* Con tira, la pantalla cede lo justo para que la tira se vea entera sin desplazar la tarjeta. */
+    .remote .live:has(.strip.pages) .screen { max-height: calc(100dvh - 445px); min-height: 140px; }
   }
 
   /* Teléfono apaisado: poca altura. Los cuatro botones en una fila, la pantalla a la medida y espacio para la muesca. */
@@ -1103,8 +1113,11 @@
       padding: 6px calc(16px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
     }
     .controls .btn, .controls .btn.big { min-height: 52px; font-size: 16px; }
-    .live { max-height: calc(100dvh - 140px - env(safe-area-inset-bottom)); }
+    /* Tan poca altura (más con la barra del navegador) que la tarjeta fija obligaba a desplazarla por dentro para
+       llegar a la tira: aquí se desplaza la página entera, como cualquier otra. */
+    .live { position: static; max-height: none; overflow: visible; }
     .remote .screen { max-height: calc(100dvh - 220px); min-height: 120px; }
+    .remote .live:has(.strip.pages) .screen { max-height: calc(100dvh - 375px); min-height: 100px; }
   }
   /* Espejo de la pantalla: 16:9 desde el principio para que nada salte mientras llega la imagen. */
   .screen {
