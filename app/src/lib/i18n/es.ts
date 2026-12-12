@@ -1227,7 +1227,7 @@ const es = {
   "chords.notation.numbers": "1 4 5",
   "studio.pasteLyrics": "Pegar letra completa",
   "studio.pastePlaceholder": "Estrofa 1\nSublime gracia del Señor…\n\nCoro:\n…\n\nEstrofa 2\n…\n\nCoro",
-  "studio.pasteHint": "Encabezados como «Coro:», «[Estrofa 2]» o «Coro x2» arman las secciones; un coro que se repite se escribe una vez. Una línea en blanco separa diapositivas. Sin encabezados, cada bloque es una sección y los bloques iguales son el coro.",
+  "studio.pasteHint": "Encabezados como «Coro:», «[Estrofa 2]» o «Coro x2» arman las secciones; un coro que se repite se escribe una vez. Una línea en blanco separa diapositivas. Sin encabezados, cada bloque es una sección y los bloques iguales son el coro. Si la canción vuelve atrás, escribe en una línea «Volver a Estrofa 1», «Volver al coro» o «Volver al inicio x2»: se repite desde ahí hasta la marca.",
   "studio.pasteReplaces": "Reemplaza las secciones, el orden y los tiempos.",
   "studio.pasteApply": "Armar secciones",
   "studio.sectionKind": "Tipo de sección",

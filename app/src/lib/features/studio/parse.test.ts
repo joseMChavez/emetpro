@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHeader, parseLyrics } from "./parse";
+import { parseHeader, parseLyrics, parseRepeat } from "./parse";
 
 function ids() {
   let n = 0;
@@ -111,5 +111,111 @@ describe("letra pegada con acordes", () => {
     expect(sections[0].chords).toEqual([{ before: 0, marks: ["G", "D", "Em", "C"].map((chord, word) => ({ word, chord })) }]);
     expect(sections[1].chords).toEqual([{ line: 0, marks: [{ word: 0, chord: "G" }, { word: 1, chord: "D" }] }]);
     expect(sections[2].chords).toEqual([{ line: 0, marks: [{ word: 0, chord: "C" }, { word: 2, chord: "G" }] }]);
+  });
+});
+
+describe("marcas de repetición (D-041)", () => {
+  it("reconoce «volver a», «repetir desde», «back to», «torna a» y el inicio, con x2", () => {
+    expect(parseRepeat("Volver a Estrofa 1")).toEqual({ target: { kind: "verse", number: 1 }, times: 1 });
+    expect(parseRepeat("(Volver a la estrofa 2)")).toEqual({ target: { kind: "verse", number: 2 }, times: 1 });
+    expect(parseRepeat("Repetir desde el coro:")).toEqual({ target: { kind: "chorus", number: 0 }, times: 1 });
+    expect(parseRepeat("[Volver al inicio x2]")).toEqual({ target: "start", times: 2 });
+    expect(parseRepeat("Desde el principio")).toEqual({ target: "start", times: 1 });
+    expect(parseRepeat("Back to Verse 1")).toEqual({ target: { kind: "verse", number: 1 }, times: 1 });
+    expect(parseRepeat("Repeat from the top")).toEqual({ target: "start", times: 1 });
+    expect(parseRepeat("Torna alla Strofa 2")).toEqual({ target: { kind: "verse", number: 2 }, times: 1 });
+    expect(parseRepeat("Da capo")).toEqual({ target: "start", times: 1 });
+  });
+
+  it("no confunde una línea de la letra con una marca", () => {
+    expect(parseRepeat("Vuelve a mí, Señor")).toBeNull();
+    expect(parseRepeat("Regresa al Padre")).toBeNull();
+    expect(parseRepeat("Volver")).toBeNull();
+    expect(parseRepeat("Coro x2")).toBeNull();
+  });
+
+  it("«Volver a Estrofa 1» repite desde la estrofa 1 hasta la marca, y la letra sigue después", () => {
+    const { sections, order } = shape(`Estrofa 1
+Sublime gracia
+
+Coro
+Gloria a Dios
+
+Volver a Estrofa 1
+
+Puente
+Tú eres fiel`);
+    expect(order).toEqual(["verse", "chorus", "verse", "chorus", "bridge"]);
+    expect(sections).toHaveLength(3);
+  });
+
+  it("«Volver a Estrofa 2» no repite la estrofa 1", () => {
+    const { order, sectionOf } = shape(`Estrofa 1
+Uno
+
+Estrofa 2
+Dos
+
+Coro
+Gloria
+
+Volver a Estrofa 2 x2`);
+    expect(order).toEqual(["verse", "verse", "chorus", "verse", "chorus", "verse", "chorus"]);
+    expect(sectionOf(3)).toBe(sectionOf(1));
+  });
+
+  it("estrofas sin número: «Estrofa 2» es la segunda que aparece", () => {
+    const { sectionOf, order } = shape(`Estrofa
+Uno
+
+Estrofa
+Dos
+
+Coro
+Gloria
+
+Volver a la estrofa 2`);
+    expect(order).toEqual(["verse", "verse", "chorus", "verse", "chorus"]);
+    expect(sectionOf(3)).toBe(sectionOf(1));
+  });
+
+  it("sin encabezados: «Volver al inicio» repite todo lo anterior", () => {
+    const { order, sections } = shape(`Sublime gracia
+del Señor
+
+Gloria a Dios
+por siempre
+
+Volver al inicio`);
+    expect(order).toHaveLength(4);
+    expect(sections).toHaveLength(2);
+  });
+
+  it("una marca a una sección que no existe se ignora y no entra como letra", () => {
+    const { order, sections } = shape(`Coro
+Gloria
+
+Volver a Estrofa 3`);
+    expect(order).toEqual(["chorus"]);
+    expect(sections.flatMap((s) => s.slides.flatMap((d) => d.lines))).toEqual(["Gloria"]);
+  });
+
+  it("vuelve a la última vez que sonó la sección, no a la primera", () => {
+    const { order } = shape(`Estrofa 1
+Uno
+
+Estrofa 2
+Dos
+
+Coro
+Gloria
+
+Volver a Estrofa 2
+
+Puente
+Tú eres fiel
+
+Volver al coro x2`);
+    expect(order).toEqual(["verse", "verse", "chorus", "verse", "chorus", "bridge", "chorus", "bridge", "chorus", "bridge"]);
   });
 });

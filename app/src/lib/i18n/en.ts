@@ -1228,7 +1228,7 @@ const en: Record<MessageKey, string> = {
   "chords.notation.numbers": "1 4 5",
   "studio.pasteLyrics": "Paste full lyrics",
   "studio.pastePlaceholder": "Verse 1\nAmazing grace, how sweet the sound…\n\nChorus:\n…\n\nVerse 2\n…\n\nChorus",
-  "studio.pasteHint": "Headings like “Chorus:”, “[Verse 2]” or “Chorus x2” build the sections; a repeated chorus is written once. A blank line separates slides. Without headings, each block is a section and identical blocks are the chorus.",
+  "studio.pasteHint": "Headings like “Chorus:”, “[Verse 2]” or “Chorus x2” build the sections; a repeated chorus is written once. A blank line separates slides. Without headings, each block is a section and identical blocks are the chorus. If the song goes back, write a line like “Back to Verse 1”, “Back to Chorus” or “Back to the top x2”: it repeats from there up to that line.",
   "studio.pasteReplaces": "Replaces sections, order and timings.",
   "studio.pasteApply": "Build sections",
   "studio.sectionKind": "Section type",

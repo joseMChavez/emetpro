@@ -1228,7 +1228,7 @@ const it: Record<MessageKey, string> = {
   "chords.notation.numbers": "1 4 5",
   "studio.pasteLyrics": "Incolla il testo completo",
   "studio.pastePlaceholder": "Strofa 1\n…\n\nRitornello:\n…\n\nStrofa 2\n…\n\nRitornello",
-  "studio.pasteHint": "Intestazioni come «Ritornello:», «[Strofa 2]» o «Ritornello x2» creano le sezioni; un ritornello ripetuto si scrive una volta. Una riga vuota separa le diapositive. Senza intestazioni, ogni blocco è una sezione e i blocchi uguali sono il ritornello.",
+  "studio.pasteHint": "Intestazioni come «Ritornello:», «[Strofa 2]» o «Ritornello x2» creano le sezioni; un ritornello ripetuto si scrive una volta. Una riga vuota separa le diapositive. Senza intestazioni, ogni blocco è una sezione e i blocchi uguali sono il ritornello. Se il canto torna indietro, scrivi in una riga «Torna alla Strofa 1», «Torna al ritornello» o «Da capo x2»: si ripete da lì fino a quella riga.",
   "studio.pasteReplaces": "Sostituisce sezioni, ordine e tempi.",
   "studio.pasteApply": "Crea sezioni",
   "studio.sectionKind": "Tipo di sezione",
