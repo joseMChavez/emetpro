@@ -1,0 +1,56 @@
+# Paquete de EmetPro para Arch Linux, compilado desde esta copia del repositorio (no descarga el código).
+# Lo normal es usarlo a través de scripts/instalar-arch.sh; a mano:
+#   cd packaging/arch && makepkg -si
+#
+# Compila lo que hay en el commit actual (git archive HEAD): los cambios sin commit no entran.
+# Las Biblias de app/src-tauri/resources/bibles/ (fuera de git, ver D-013) sí se incluyen si las hay.
+
+pkgname=emetpro
+_repo="$(cd "$startdir/../.." && pwd)"
+# La versión sale de tauri.conf.json. Sin función pkgver(): makepkg reescribiría esta línea en el
+# PKGBUILD y el repositorio quedaría con cambios después de cada instalación.
+pkgver="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$_repo/app/src-tauri/tauri.conf.json" | head -n1)"
+pkgrel=1
+pkgdesc='Projection and live streaming for churches'
+arch=('x86_64')
+url='https://github.com/joseMChavez/emetpro'
+license=('GPL-3.0-only')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'gst-plugins-base' 'gst-plugins-good' 'gst-libav'
+         'hicolor-icon-theme')
+# Node.js y npm no están aquí: se usan los que haya en el PATH (pacman, mise, nvm…). prepare() lo comprueba.
+makedepends=('git' 'rust' 'cmake' 'clang')
+optdepends=('obs-studio: transmisión en vivo'
+            'libreoffice-fresh: abrir presentaciones sin descargar la copia privada de LibreOffice')
+# lto: las banderas -flto de makepkg chocan con whisper.cpp; debug: no hace falta un paquete -debug.
+options=('!lto' '!debug')
+
+prepare() {
+  command -v npm >/dev/null || { echo "Hace falta Node.js con npm en el PATH." >&2; return 1; }
+
+  rm -rf "$srcdir/emetpro"
+  mkdir -p "$srcdir/emetpro"
+  git -C "$_repo" archive HEAD | tar -x -C "$srcdir/emetpro"
+
+  if [ -d "$_repo/app/src-tauri/resources/bibles" ]; then
+    cp -a "$_repo/app/src-tauri/resources/bibles/." "$srcdir/emetpro/app/src-tauri/resources/bibles/"
+  fi
+
+  cd "$srcdir/emetpro/app"
+  npm ci --no-audit --no-fund
+}
+
+build() {
+  cd "$srcdir/emetpro/app"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  # Solo el .deb: el paquete se arma con los archivos que Tauri deja sin comprimir en bundle/deb/*/data.
+  npm run tauri build -- --bundles deb --ci
+}
+
+package() {
+  local datos
+  datos="$(find "$srcdir/target/release/bundle/deb" -maxdepth 2 -type d -name data -path "*EmetPro_${pkgver}_*" | head -n1)"
+  [ -n "$datos" ] || { echo "No encuentro los archivos de EmetPro ${pkgver} en bundle/deb." >&2; return 1; }
+
+  cp -a "$datos/." "$pkgdir/"
+  install -Dm644 "$srcdir/emetpro/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
