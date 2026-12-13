@@ -1250,6 +1250,7 @@ const it: Record<MessageKey, string> = {
   "studio.back5": "−5 s",
   "studio.markNext": "Segna (Spazio)",
   "studio.unmark": "Annulla segno",
+  "studio.occurrence": "{n}ª volta",
   "studio.nextTag": "prossima",
   "studio.earlier": "Un po' prima",
   "studio.later": "Un po' dopo",

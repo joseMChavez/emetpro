@@ -1249,6 +1249,7 @@ const es = {
   "studio.back5": "−5 s",
   "studio.markNext": "Marcar (Espacio)",
   "studio.unmark": "Deshacer marca",
+  "studio.occurrence": "{n}.ª vez",
   "studio.nextTag": "siguiente",
   "studio.earlier": "Un poco antes",
   "studio.later": "Un poco después",

@@ -30,7 +30,7 @@
   import { parseLyrics } from "./parse";
   import { dropTroubledTimings, expand, isCover, withTitleSlide, hasTroubledTimings, newId, sectionOf, sectionText, SECTION_KINDS, slideText, studioContent, trackPath, withText } from "./song";
   import { ALL, FIXED_ROLES } from "./voices";
-  import { clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, slideAt, slideStarts, slideWords, wordsInSlide } from "./timeline";
+  import { clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, occurrences, rowIndex, rowRef, slideAt, slideStarts, slideWords, wordsInSlide, type RowRef } from "./timeline";
 
   let {
     initial,
@@ -79,8 +79,11 @@
     song.order = ready.order;
   }
 
-  /** La siguiente diapositiva desplegada que se marcará con Espacio. */
-  let next = $state(untrack(() => firstRow()));
+  /**
+   * La siguiente diapositiva desplegada que se marcará con Espacio, guardada por su aparición (`RowRef`) y no por su
+   * número: así sigue siendo la misma aunque se cambie el orden o la letra con la sincronización abierta.
+   */
+  let nextRef = $state<RowRef | null>(untrack(() => rowRef(expand(song), firstRow())));
   /**
    * Qué marca Espacio: el comienzo de cada sección (la app reparte sus diapositivas: lo más fácil, sin saberse la
    * letra), de cada diapositiva, o de cada palabra (para iluminar la que suena).
@@ -95,6 +98,12 @@
 
   let expanded = $derived(expand(song));
   let starts = $derived(slideStarts(expanded));
+  let next = $derived(rowIndex(expanded, nextRef, firstRow()));
+  /** Qué vez suena cada fila de una sección repetida («2.ª vez»), para distinguir las filas con el mismo texto. */
+  let rowTimes = $derived(occurrences(expanded));
+  function setNext(k: number) {
+    nextRef = rowRef(expanded, k);
+  }
   /** Cuántas palabras de cada diapositiva tienen su tiempo. */
   let timedWords = $derived(slideWords(expanded).map((w) => (w ? w.filter((x) => x !== null).length : 0)));
   let playingRow = $derived(syncOpen ? slideAt(starts, player.positionMs) : null);
@@ -415,7 +424,7 @@
         song.order = parsed.order;
         placeCover();
         drafts = {};
-        next = firstRow();
+        setNext(firstRow());
         note.lyrics = true;
       } else note.noLyrics = true;
     }
@@ -527,7 +536,7 @@
     drafts = {};
     pasteOpen = false;
     pasteText = "";
-    next = firstRow();
+    setNext(firstRow());
     changed();
   }
 
@@ -631,7 +640,7 @@
   function setMarkBy(mode: typeof markBy) {
     markBy = mode;
     nextWord = 0;
-    if (mode === "sections") next = headOf(Math.min(next, expanded.length - 1));
+    if (mode === "sections") setNext(headOf(Math.min(next, expanded.length - 1)));
   }
 
   /** Reparte con la duración de la pista. Devuelve cuántas repartió. */
@@ -656,18 +665,18 @@
       const k = headOf(next);
       // Marcar una sección también reparte: las anteriores quedan con su final y esta llega hasta la siguiente.
       spread(markSection(snapshot(), expanded, k, player.now()));
-      next = heads.find((h) => h > k) ?? expanded.length;
+      setNext(heads.find((h) => h > k) ?? expanded.length);
       nextWord = 0;
     } else if (byWord && slide && wordsInSlide(slide.lines) > 0) {
       song.order = markWord(snapshot(), expanded, next, nextWord, player.now()).order;
       nextWord++;
       if (nextWord >= wordsInSlide(slide.lines)) {
-        next++;
+        setNext(next + 1);
         nextWord = 0;
       }
     } else {
       song.order = markInSequence(snapshot(), expanded, next, player.now()).order;
-      next++;
+      setNext(next + 1);
       nextWord = 0;
     }
     issues = null;
@@ -678,7 +687,7 @@
     if (markBy === "sections") {
       const previous = [...heads].reverse().find((h) => h < next && h >= firstRow());
       if (previous === undefined) return;
-      next = previous;
+      setNext(previous);
       spread(clearEntry(snapshot(), expanded[previous].entryIndex));
       issues = null;
       dirty = true;
@@ -693,14 +702,15 @@
       return;
     }
     if (next <= firstRow()) return;
-    next--;
-    song.order = clearStart(snapshot(), expanded, next).order;
+    const k = next - 1;
+    setNext(k);
+    song.order = clearStart(snapshot(), expanded, k).order;
     issues = null;
     dirty = true;
   }
 
   async function goRow(k: number) {
-    next = markBy === "sections" ? headOf(k) : k;
+    setNext(markBy === "sections" ? headOf(k) : k);
     nextWord = 0;
     const start = starts[k];
     if (start !== null && (await ensureTrack())) player.seek(start);
@@ -742,8 +752,14 @@
 
   // ---- Guardar ----
 
+  /** El resultado queda al final de un editor largo: se trae a la vista, como al no poder guardar. */
   async function validate() {
-    issues = await platform.studioValidate(snapshot());
+    try {
+      issues = await platform.studioValidate(snapshot());
+      requestAnimationFrame(() => issuesBox?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    } catch (e) {
+      onerror(toMessage(e));
+    }
   }
 
   /** Quita solo las marcas con errores y vuelve a revisar: el resto de la sincronización se conserva. */
@@ -1125,6 +1141,7 @@
                 <span class="when" class:auto={autoRows[k]} title={autoRows[k] ? t("studio.autoTime") : undefined}>{starts[k] === null ? "—" : formatTime(starts[k]!)}</span>
                 <span class="what">
                   <strong>{sectionName(song, e.section)}</strong>
+                  {#if rowTimes[k] > 1}<span class="times">{t("studio.occurrence", { n: rowTimes[k] })}</span>{/if}
                   {#if byWord && next === k && e.slide}
                     <!-- La letra entera, con la palabra que toca marcar destacada. -->
                     <span class="words">{#each e.slide.lines.join(" ").split(/\s+/).filter(Boolean) as w, wi (wi)}<span class:target={wi === nextWord} class:done={wi < nextWord}>{w}</span>{" "}{/each}</span>
@@ -1288,6 +1305,7 @@
   .words .done { color: var(--muted); }
   .words .target { font-weight: 800; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 3px; }
   .badge-words { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .times { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
   .tag { flex: none; font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); }
   .issues { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
   .issues ul { margin: 4px 0 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }

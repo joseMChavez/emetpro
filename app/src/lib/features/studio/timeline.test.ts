@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MediaSong } from "$lib/platform/types";
 import { dropTroubledTimings, emptySong, expand, hasTroubledTimings, sectionText, studioContent, withText } from "./song";
-import { activeWord, clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, nextStart, slideAt, slideRanges, slideStarts, slideWords, step, wordsInSlide } from "./timeline";
+import { activeWord, clearEntry, clearStart, clearWords, distributeSlides, entryHeads, formatTime, markInSequence, markSection, markStart, markWord, nextStart, occurrences, rowIndex, rowRef, slideAt, slideRanges, slideStarts, slideWords, step, wordsInSlide } from "./timeline";
 
 function song(): MediaSong {
   return {
@@ -358,5 +358,40 @@ describe("portada con la pista", () => {
   it("al mover la barra al comienzo vuelve a la portada; más adelante, a lo que suena", () => {
     expect(step(ranges, starts, 2, 500)).toEqual({ kind: "show", index: 0 });
     expect(step(ranges, starts, 0, 15_000)).toEqual({ kind: "show", index: 1 });
+  });
+});
+
+describe("la fila que toca marcar", () => {
+  // Filas: 0 intro, 1 estrofa, 2-3 coro (e2), 4-5 coro otra vez (e3).
+  it("sigue en su fila aunque se añada una sección antes en el orden (con un número, pasaba a ser otra)", () => {
+    const s = song();
+    const ref = rowRef(expand(s), 4); // el primer renglón del segundo coro
+    s.order.splice(3, 0, { id: "eX", section: "v1" }); // se repite la estrofa antes del segundo coro
+    const ex = expand(s);
+    expect(ex[4].entry.id).toBe("eX"); // la fila 4 ahora es otra
+    expect(rowIndex(ex, ref)).toBe(5);
+    expect(ex[5]).toMatchObject({ entry: { id: "e3" }, slideIndex: 0 });
+  });
+
+  it("si su sección pierde diapositivas, queda en la última de esa aparición", () => {
+    const s = song();
+    const ref = rowRef(expand(s), 5); // segundo renglón del segundo coro
+    s.sections[2] = { ...s.sections[2], slides: [s.sections[2].slides[0]] };
+    const ex = expand(s);
+    expect(ex[rowIndex(ex, ref)]).toMatchObject({ entry: { id: "e3" }, slideIndex: 0 });
+  });
+
+  it("si su aparición se quitó, pasa a la primera fila sin tiempo", () => {
+    const s = song();
+    const ref = rowRef(expand(s), 4);
+    s.order = s.order.filter((e) => e.id !== "e3");
+    s.order[2] = { ...s.order[2], timing: null };
+    const ex = expand(s);
+    expect(rowIndex(ex, ref, 1)).toBe(2);
+    expect(rowIndex(expand(song()), null)).toBe(6);
+  });
+
+  it("dice qué vez suena cada sección repetida", () => {
+    expect(occurrences(expand(song()))).toEqual([0, 0, 1, 1, 2, 2]);
   });
 });

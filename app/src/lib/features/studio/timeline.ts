@@ -255,6 +255,52 @@ export function distributeSlides(song: MediaSong, durationMs: number): { song: M
   return { song: { ...song, order }, filled };
 }
 
+// ---- La fila que toca marcar ----
+
+/**
+ * Una fila desplegada por su aparición y la posición de su diapositiva, no por su número: si se añade, mueve o quita
+ * una sección del orden, o cambia cuántas diapositivas tiene, sigue siendo la misma fila. Con un número, la fila
+ * «siguiente» pasaba a ser otra (con repeticiones, a menudo una con el mismo texto) y Espacio marcaba donde no era.
+ * null = después de la última.
+ */
+export interface RowRef {
+  entry: string;
+  slideIndex: number;
+}
+
+export function rowRef(expanded: Expanded[], k: number): RowRef | null {
+  const e = expanded[k];
+  return e ? { entry: e.entry.id, slideIndex: e.slideIndex } : null;
+}
+
+/**
+ * Dónde está ahora la fila. Si su aparición tiene menos diapositivas, la última de ella. Si la aparición ya no
+ * está, la primera fila sin tiempo desde `from` (o el final).
+ */
+export function rowIndex(expanded: Expanded[], ref: RowRef | null, from = 0): number {
+  if (!ref) return expanded.length;
+  let last = -1;
+  for (let k = 0; k < expanded.length; k++) {
+    if (expanded[k].entry.id !== ref.entry) continue;
+    if (expanded[k].slideIndex === ref.slideIndex) return k;
+    if (expanded[k].slideIndex < ref.slideIndex) last = k;
+  }
+  if (last >= 0) return last;
+  const starts = slideStarts(expanded);
+  const free = starts.findIndex((s, k) => k >= from && s === null);
+  return free >= 0 ? free : expanded.length;
+}
+
+/** Qué vez suena la sección de cada fila (1, 2…), y 0 si la sección suena una sola vez en el orden. */
+export function occurrences(expanded: Expanded[]): number[] {
+  const total = new Map<string, Set<number>>();
+  for (const e of expanded) total.set(e.section.id, (total.get(e.section.id) ?? new Set()).add(e.entryIndex));
+  return expanded.map((e) => {
+    const entries = [...total.get(e.section.id)!];
+    return entries.length > 1 ? entries.indexOf(e.entryIndex) + 1 : 0;
+  });
+}
+
 /** La primera diapositiva desplegada (o la instrumental) de cada aparición, en orden. */
 export function entryHeads(expanded: Expanded[]): number[] {
   return expanded.map((e, k) => (k === 0 || expanded[k - 1].entryIndex !== e.entryIndex ? k : -1)).filter((k) => k >= 0);
